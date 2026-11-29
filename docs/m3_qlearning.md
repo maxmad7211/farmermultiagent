@@ -230,6 +230,15 @@ igual (quemado +0.06 ± 0.79 ha, cobertura −0.002 ± 0.026) y 9500 peor (quema
 entrenando en los mismos escenarios mueve la tabla sin mejorarla. Se quedó la de 6500 en `config/q_m3.json`; las otras
 están en `resultados/entrenamiento_extra_29nov/`.
 
+Otra vuelta, desde la de 7000: +500 episodios (7500, semilla 7500, épsilon 0.15 → 0.03, ya con eventos al azar en el 35 %
+de los episodios). Contra la de 6500 en 150 pares (los mismos escenarios más `azar_40ha`): quemado +0.94 ± 1.01 ha,
+cobertura −0.018 ± 0.023, costo +866 ± 1,147 $/ha — otra vez no mejora (peor en incendio 80 ha y en azar 40 ha), sin
+violaciones de seguridad. Se sigue usando la de 6500 (`comparacion_7500_vs_6500.txt`, `q_m3_7500.json`). Para que más
+episodios sí ayuden haría falta cambiar el aprendizaje (alfa que siga bajando, descuento por decisión o evaluar con más
+semillas para escoger), no solo correr más. `azar_40ha` es una prueba de estrés a propósito (un evento cada 220 pasos,
+explosiones al 0.2 y fuego al 0.02): se quema ~30 de 40 ha con reglas o con Q; en el juego (uno cada 400 pasos y fuego
+al 0.015) la cobertura es 0.857.
+
 ## Arreglos al M3 de la revisión (29/11/2026)
 
 Encontrados con una prueba de estrés (todos los eventos juntos y mensajes perdidos) y en campos de 80 ha:

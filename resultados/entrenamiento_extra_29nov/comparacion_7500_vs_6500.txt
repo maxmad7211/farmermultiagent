@@ -1,0 +1,28 @@
+area_quemada_ha        6500 vs reglas      -0.554 ±   0.865  (n=150)
+area_quemada_ha        7500 vs reglas      +0.384 ±   1.150  (n=150)
+area_quemada_ha        7500 vs 6500        +0.938 ±   1.005  (n=150)
+cobertura              6500 vs reglas      +0.014 ±   0.033  (n=150)
+cobertura              7500 vs reglas      -0.004 ±   0.034  (n=150)
+cobertura              7500 vs 6500        -0.018 ±   0.023  (n=150)
+costo_ha               6500 vs reglas    -688.359 ± 1607.939  (n=150)
+costo_ha               7500 vs reglas    +177.753 ± 1648.056  (n=150)
+costo_ha               7500 vs 6500      +866.111 ± 1147.310  (n=150)
+estorbos_emergencia    6500 vs reglas      +0.260 ±   0.643  (n=150)
+estorbos_emergencia    7500 vs reglas      +0.200 ±   0.434  (n=150)
+estorbos_emergencia    7500 vs 6500        -0.060 ±   0.734  (n=150)
+T_h                    6500 vs reglas      +0.415 ±   0.767  (n=150)
+T_h                    7500 vs reglas      +0.023 ±   0.691  (n=150)
+T_h                    7500 vs 6500        -0.392 ±   0.610  (n=150)
+media reglas / 6500 / 7500:
+  area_quemada_ha         10.942    10.388    11.326
+  cobertura                0.690     0.704     0.686
+  costo_ha             20105.145 19416.786 20282.897
+  T_h                     23.419    23.834    23.442
+violaciones 6500: {'colisiones': 0, 'entradas_prohibidas': 0, 'entradas_fuego': 0, 'estancado': 0}
+violaciones 7500: {'colisiones': 0, 'entradas_prohibidas': 0, 'entradas_fuego': 0, 'estancado': 0}
+por escenario (quemado reglas/6500/7500 | cobertura):
+  azar_40ha        31.08  29.28  31.49 | 0.208 0.254 0.199
+  incendio_20ha     5.29   5.35   5.59 | 0.739 0.736 0.724
+  incendio_80ha    11.77  11.18  13.57 | 0.851 0.859 0.829
+  rocas_20ha        0.00   0.00   0.00 | 0.988 0.988 0.988
+  todo_20ha         6.57   6.13   5.98 | 0.663 0.684 0.692
