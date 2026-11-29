@@ -109,6 +109,8 @@ class Tractor(TractorM3, ap.Agent):
         self._leer_buzon(t)
         if m.m3_activo and self._paso_m3(t):
             return
+        if m.aprendiz is not None and self.q_ceder(t):
+            return   # M3 — se quita del camino de un vehículo de emergencia (Q-learning)
 
         if self.modo == M_SERVICIO:
             self.servicio -= 1
@@ -258,6 +260,24 @@ class Tractor(TractorM3, ap.Agent):
         """Avanza en la hilera. Devuelve True si cambió de modo (terminó o soltó la hilera)."""
         m = self.model
         tipo, x = self.tarea
+        if m.coordinador is not None:
+            # M3 — desempate: lleva demasiado sin trabajar sin que sea una espera a propósito (fuego, surco):
+            # está trabado con otro tractor (frente a frente junto a una roca) o yendo y viniendo. Suelta la
+            # hilera para que el otro pase; el gestor la vuelve a anunciar.
+            trabajadas = self.celdas_trabajadas
+            nueva = getattr(self, "_tarea_vigilada", None) != self.tarea
+            self._tarea_vigilada = self.tarea
+            if nueva or trabajadas != getattr(self, "_ult_trabajadas", -1) or self.espera_zona or self.espera_surco:
+                self._ult_trabajadas = trabajadas
+                self._t_ult_avance = t
+            elif t - getattr(self, "_t_ult_avance", t) > 2 * m.campo.largo_hilera + 150 and m.gestor is not None                     and self.cola:
+                self._informar(t, "liberada", tipo, x, siguiente=list(self.cola[0]), restantes=len(self.cola),
+                               dir=self.dir)
+                self.tarea, self.cola = None, []
+                self._t_ult_avance = t
+                self._soltar_siguiente(t)
+                self.modo = M_LIBRE
+                return True
         # Percepción local: descarta las celdas vecinas ya trabajadas o tapadas por un tractor descompuesto
         while self.cola:
             c = self.cola[0]
@@ -278,9 +298,16 @@ class Tractor(TractorM3, ap.Agent):
         c = self.cola[0]
         self.objetivo = c
         if c in self._vedadas:
-            # M3 — la siguiente celda está en zona prohibida o junto al fuego; espera fuera de ella
+            # M3 — la siguiente celda está en zona prohibida o junto al fuego. Con Q-learning decide si espera,
+            # rodea (sigue con el resto de la hilera y regresa después) o la suelta; sin él, espera y la suelta
+            # si tarda demasiado.
+            accion = self.q_hilera(t, c) if m.aprendiz is not None else None
+            if accion == "rodear" and self.q_rodear():
+                self.espera_zona = 0
+                return True
             self.espera_zona += 1
-            if m.gestor is not None and self.espera_zona > 2 * m.campo.largo_hilera:
+            if m.gestor is not None and (accion == "soltar" or
+                                         (accion is None and self.espera_zona > 2 * m.campo.largo_hilera)):
                 self._informar(t, "liberada", tipo, x, siguiente=list(c), restantes=len(self.cola), dir=self.dir)
                 self.tarea, self.cola = None, []
                 self.espera_zona = 0
@@ -487,6 +514,8 @@ class Tractor(TractorM3, ap.Agent):
             # formarse (fija: si se actualizara cada paso, cada uno compararía contra datos viejos)
             en_espera = sorted((eta, n) for n, eta in m.fila.items()
                                if n != m.en_servicio and n not in m.bloqueadas_nombres)
+            if m.m3_activo:
+                en_espera = self._fila_m3(t, en_espera)
             turno = not en_espera or en_espera[0][1] == self.nombre
             esperar = d <= 2 and (ocupado or not turno)
         else:
@@ -505,8 +534,38 @@ class Tractor(TractorM3, ap.Agent):
             return
         self.bloqueado_fila = 0
         paso = self._paso_hacia(t, dep)
+        if m.m3_activo and paso not in (None, self.pos):
+            # M3 — junto a la estación, si lleva rato yendo y viniendo entre dos celdas sin acercarse (el patio
+            # se llena de tractores que devuelven herramientas), espera unos pasos en vez de gastar diésel. Sí
+            # puede rodear: a veces el único camino se aleja (restos de un tractor en el patio).
+            hist = self.__dict__.setdefault("_hist_deposito", [])
+            hist.append(self.pos)
+            del hist[:-8]
+            if getattr(self, "_espera_vaiven", 0) > 0:
+                self._espera_vaiven -= 1
+                paso = None
+            elif d <= 4 and len(hist) == 8 and len(set(hist)) <= 2:
+                self._espera_vaiven = 6
+                hist.clear()
+                paso = None
         self.deseo = paso
         self.estado = RUTA_DEPOSITO if paso not in (None, self.pos) else ESPERANDO_CELDA
+
+    def _fila_m3(self, t, en_espera):
+        """M3 — quién tiene el turno en la estación. Pierde su lugar quien ya debía haber llegado y sigue
+        lejos de la puerta (a más de 2 celdas): los que esperan en la puerta le tapan el paso y, si la fila
+        lo siguiera esperando, nadie entraría nunca. También se salta a quien ya no tiene diésel."""
+        m = self.model
+        dep = m.campo.deposito
+        holgura = 10
+        cerca, lejos = [], []
+        for eta, n in en_espera:
+            tr = m.tractor(n)
+            if tr is None or tr.diesel <= 0:
+                continue
+            tarde = t > eta + holgura and manhattan(tr.pos, dep) > 2
+            (lejos if tarde else cerca).append((eta, n))
+        return cerca + lejos
 
     def _iniciar_servicio(self, t):
         m = self.model
@@ -537,12 +596,15 @@ class Tractor(TractorM3, ap.Agent):
         motivo = self.motivo
         self.diesel = float(m.cfg["agente"]["tanque_l"])
         if self.motivo == "cambio":
-            self.implemento = SEMBRADORA
+            # Surcador -> sembradora (flota de un tractor) o, en M3, al revés si ya no queda quien abra la tierra
+            self.implemento = SEMBRADORA if self.implemento == SURCADOR else SURCADOR
             self.cambiado = True
             if m.mec == "M0":
                 self.franja = list(range(m.campo.ancho))
             else:
-                self._informar(t, "implemento", "sembrar", -1)
+                self._informar(t, "implemento", TIPO[self.implemento], -1)
+            if self.implemento == SURCADOR:
+                self.tolva = 0
         if self.implemento == SEMBRADORA:
             self.tolva = m.d["tolva_celdas"]
         m.fila.pop(self.nombre, None)
@@ -615,6 +677,8 @@ class Tractor(TractorM3, ap.Agent):
         m = self.model
         if c["tipo"] != TIPO[self.implemento]:
             return
+        if getattr(self, "cambio_pedido", None) is not None:
+            return   # M3 — va a cambiar de implemento: ya no oferta por hileras de su labor
         anticipada = (self.modo == M_TAREA and self.aviso_casi and self.siguiente is None
                       and self.ronda_neg is None)
         if not (self.modo == M_LIBRE or anticipada):
@@ -800,12 +864,25 @@ class Tractor(TractorM3, ap.Agent):
             self.bloqueado = 0
         W = m.c["ventana_reservas"]
         h = None
-        if manhattan(self.pos, meta) > 2:
+        # Con M3 hay rocas y zonas que aparecen junto a la meta: aunque esté a 2 celdas, la distancia Manhattan
+        # puede decir que esperar sale más barato que rodear (y el tractor se queda parado para siempre)
+        if manhattan(self.pos, meta) > 2 or m.m3_activo:
             clave = (meta, len(evitar), len(base), self.zona_v)
             if self._h_clave != clave:
                 self._h_clave = clave
                 self._h = DistanciaReal(m.campo, meta, self.pos, bloqueadas)
             h = self._h
+            if m.m3_activo and evitar and h(self.pos) >= 1000:
+                # M3 — sin pisar lo que le falta de su hilera ya no hay camino (una roca o lo quemado cerró la
+                # entrada "por detrás"): pasa por encima de su hilera. Si no, la distancia queda "infinita" en
+                # todas partes y el tractor va y viene entre dos celdas sin llegar nunca.
+                evitar = frozenset()
+                bloqueadas = base
+                clave = (meta, 0, len(base), self.zona_v)
+                if self._h_clave != clave:
+                    self._h_clave = clave
+                    self._h = DistanciaReal(m.campo, meta, self.pos, bloqueadas)
+                h = self._h
         plan = whca(m.campo, self.pos, meta, t, W, res, self.nombre, bloqueadas, h)
         if not plan and evitar:
             plan = whca(m.campo, self.pos, meta, t, W, res, self.nombre, base)

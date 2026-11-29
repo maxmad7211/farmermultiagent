@@ -593,8 +593,15 @@ def _handles_tractores(estela=None, intencion=True, falla=False):
     return h
 
 
+# Lugares para la etiqueta de un tractor (desplazamiento en puntos y alineación): si dos tractores están
+# juntos, la segunda etiqueta va del otro lado y la tercera abajo, para que no se encimen
+_LUGARES_ETIQUETA = [((6, 5), "left", "bottom"), ((-6, 5), "right", "bottom"),
+                     ((6, -5), "left", "top"), ((-6, -5), "right", "top")]
+
+
 def _dibujar_tractores(ax, rec, t, estela, etiquetas="intencion", tam=1.0):
     artistas = []
+    colocadas = []   # (x, y, lugar) de las etiquetas ya puestas
     for a in rec.agentes:
         e = rec.en(a, t)
         if e is None:
@@ -640,7 +647,11 @@ def _dibujar_tractores(ax, rec, t, estela, etiquetas="intencion", tam=1.0):
                 texto += f" · {implemento} · {intencion}"
             elif etiquetas == "intencion" and intencion not in ("", "ninguna", "nan"):
                 texto += f" · {intencion}"
-            tx = ax.annotate(texto, (x, y), xytext=(6, 5), textcoords="offset points",
+            usados = {k for (cx, cy, k) in colocadas if abs(cx - x) + abs(cy - y) <= 4}
+            lugar = next((k for k in range(len(_LUGARES_ETIQUETA)) if k not in usados), len(colocadas) % 4)
+            colocadas.append((x, y, lugar))
+            desp, ha, va = _LUGARES_ETIQUETA[lugar]
+            tx = ax.annotate(texto, (x, y), xytext=desp, textcoords="offset points", ha=ha, va=va,
                              fontsize=7.5 * max(tam, 0.9), color=TINTA, zorder=8,
                              path_effects=_HALO)
             artistas.append(tx)

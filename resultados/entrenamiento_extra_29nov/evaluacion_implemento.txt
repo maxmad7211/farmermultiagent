@@ -1,0 +1,45 @@
+las otras decisiones quedaron igual: True | estados implemento: 32
+   i|semb|n1|d0|r0              esperar    -2.5  cambiar     0.0  visitas [176, 1748]
+   i|semb|n1|d0|r1              esperar    -2.7  cambiar     0.0  visitas [425, 3862]
+   i|semb|n1|d0|r2              esperar    -1.1  cambiar     0.0  visitas [228, 2046]
+   i|semb|n1|d1|r0              esperar    -1.5  cambiar     0.0  visitas [31, 152]
+   i|semb|n1|d1|r1              esperar    -1.3  cambiar     0.0  visitas [269, 2375]
+   i|semb|n1|d1|r2              esperar     3.4  cambiar     0.0  visitas [2447, 468]
+   i|semb|n1|d2|r1              esperar    -0.7  cambiar     0.0  visitas [47, 463]
+   i|semb|n1|d2|r2              esperar    11.9  cambiar     0.0  visitas [11775, 1117]
+   i|semb|n2|d0|r0              esperar     0.0  cambiar     0.0  visitas [0, 1]
+   i|semb|n2|d0|r1              esperar     0.0  cambiar     0.0  visitas [0, 3]
+   i|semb|n2|d0|r2              esperar     0.0  cambiar     0.0  visitas [0, 1]
+   i|semb|n2|d1|r2              esperar    -6.6  cambiar     0.0  visitas [1, 5]
+   i|semb|n2|d2|r1              esperar     0.0  cambiar     0.0  visitas [0, 2]
+   i|semb|n2|d2|r2              esperar    -4.9  cambiar     0.0  visitas [1, 14]
+   i|surc|n1|d0|r0              esperar    -2.3  cambiar     0.0  visitas [181, 1835]
+   i|surc|n1|d0|r1              esperar    -2.3  cambiar     0.0  visitas [126, 1173]
+   i|surc|n1|d0|r2              esperar    -1.1  cambiar     0.0  visitas [37, 185]
+   i|surc|n1|d1|r0              esperar    -0.4  cambiar     0.0  visitas [411, 4170]
+   i|surc|n1|d1|r1              esperar    -2.2  cambiar     0.0  visitas [89, 827]
+   i|surc|n1|d1|r2              esperar    -0.5  cambiar     0.0  visitas [127, 311]
+   i|surc|n1|d2|r0              esperar     3.2  cambiar     0.0  visitas [6358, 2503]
+   i|surc|n1|d2|r1              esperar    -0.6  cambiar     0.0  visitas [1469, 516]
+   i|surc|n1|d2|r2              esperar    -0.4  cambiar     0.0  visitas [1369, 655]
+   i|surc|n2|d0|r0              esperar     0.0  cambiar     0.0  visitas [0, 4]
+   i|surc|n2|d0|r1              esperar    -4.3  cambiar     0.0  visitas [2, 1]
+   i|surc|n2|d0|r2              esperar    -6.6  cambiar     0.0  visitas [6, 90]
+   i|surc|n2|d1|r0              esperar    -6.6  cambiar     0.0  visitas [3, 6]
+   i|surc|n2|d1|r1              esperar     0.0  cambiar     0.0  visitas [0, 4]
+   i|surc|n2|d1|r2              esperar    -4.5  cambiar     0.0  visitas [10, 92]
+   i|surc|n2|d2|r0              esperar     0.0  cambiar     0.0  visitas [0, 3]
+   i|surc|n2|d2|r1              esperar    -6.6  cambiar     0.0  visitas [1, 12]
+   i|surc|n2|d2|r2              esperar    -6.5  cambiar     0.0  visitas [7, 54]
+cobertura        aprendido - base        -0.018 ±   0.012 (n=108)
+cobertura        aprendido - reglas      -0.019 ±   0.024 (n=108)
+T_h              aprendido - base        +8.039 ±   2.505 (n=108)
+T_h              aprendido - reglas      +8.886 ±   3.058 (n=108)
+area_quemada_ha  aprendido - base        +0.510 ±   0.460 (n=108)
+area_quemada_ha  aprendido - reglas      +0.519 ±   0.724 (n=108)
+costo_ha         aprendido - base      +890.961 ± 599.003 (n=108)
+costo_ha         aprendido - reglas    +971.438 ± 1182.788 (n=108)
+reglas     cobertura 0.384 T_h  34.54 estancadas 0 choques 0 prohibidas 0 fuego 0
+base       cobertura 0.383 T_h  35.39 estancadas 0 choques 0 prohibidas 0 fuego 0
+aprendido  cobertura 0.365 T_h  43.43 estancadas 0 choques 0 prohibidas 0 fuego 0
+q_implemento usadas (aprendido): 10410

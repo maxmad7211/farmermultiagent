@@ -1,0 +1,260 @@
+# M3 que aprende · Q-learning de tractores y coordinador
+
+M3 (docs/m3.md) decide con reglas fijas qué hacer cuando algo cambia en el campo. Aquí se le agrega **Q-learning**: los
+tractores y el coordinador aprenden, con experiencia, cómo reaccionar a lo que les estorba. Las reglas de seguridad de
+la propuesta siguen siendo reglas, no se aprenden (ver "Seguridad").
+
+Sin tabla aprendida, o en una situación que la tabla nunca vio, M3 hace exactamente lo de siempre: con la tabla vacía
+da los mismos resultados que el M3 de reglas, byte por byte (`tests/test_aprendizaje.py`).
+
+## Qué aprende cada quien
+
+| Decisión | Quién | Cuándo decide | Acciones | Regla de siempre |
+|---|---|---|---|---|
+| `hilera` | cada tractor (tabla compartida) | la siguiente celda de su hilera está en zona prohibida (fuego, su margen, una roca) | `esperar` a que se despeje, `rodear` (brinca las celdas bloqueadas y sigue con el resto; las brincadas se vuelven a anunciar cuando la hilera termina), `soltar` la hilera para que la tome otro | esperar; soltar si tarda más de 2 largos de hilera |
+| `paso` | cada tractor | un vehículo de emergencia (pipa, grúa o remolque) viene a 3 celdas o menos y el tractor está en su camino | `seguir` con lo suyo, `ceder` (se quita a una celda fuera de ese camino y espera 4 pasos) | seguir |
+| `pipas` | coordinador | cuando la regla manda pipa: al confirmar un incendio y cuando crece más de `crecimiento_fuego` | `una_mas` (una pipa) o `todas` (una por cada tractor libre) | una |
+| `rocas` | coordinador | confirma una roca nueva | `rodear` (marca la zona; se pierden esas celdas), `quitar` (subasta urgente: un tractor va por la grúa, levanta la roca en `quitar_min` y la regresa) | rodear |
+| `implemento` (apagada por defecto) | coordinador | ya no queda ningún tractor de una labor (explotaron) y el que queda de la otra todavía tiene trabajo suyo | `esperar` a que lo termine, `cambiar` ya de implemento en la estación | si quedan 2 o más de la otra labor, uno cambia ya; si queda uno solo, primero termina lo suyo |
+
+Estados (todo discretizado en pocas cubetas, `siembra/aprendizaje.py`):
+
+- `hilera`: causa (fuego, roca u otra zona), si ya va una pipa en camino, tamaño del fuego, largo del tramo bloqueado, celdas que quedan después del tramo y cuánto lleva esperando.
+- `paso`: tipo de emergencia, distancia, salidas libres que tiene el tractor, si la emergencia ya está detenida y qué hace el tractor (trabajando, libre o estacionado).
+- `pipas`: tamaño del fuego, cuánto creció desde la última decisión, pipas ya en camino, tractores libres y qué tan lejos está el fuego de la estación.
+
+Una primera versión dejaba al coordinador decidir en cada revisión si mandaba más pipas o ninguna. Aprendió a casi
+nunca mandar ayuda (el costo de un tractor distraído se ve en el momento y el beneficio de apagar a tiempo llega
+tarde), y en 80 ha se quemaba más que con la regla. Por eso ahora solo decide **cuántas** manda cuando la regla ya
+manda: nunca menos que la regla.
+- `rocas`: tamaño de la roca, celdas pendientes alrededor, distancia a la estación, tractores libres y si hay grúa.
+
+## Recompensas
+
+En "celdas de trabajo": una celda trabajada vale +1.
+
+| Concepto | Valor | Para |
+|---|---|---|
+| cada paso de un tractor | −0.1 (y +1 por celda que trabaja) | `hilera`, `paso` |
+| cada paso que un vehículo de emergencia no avanza porque el tractor está en su camino | −1 | `paso` |
+| cada celda nueva que alcanza el fuego | −1 | `pipas` |
+| cada paso de un tractor dedicado a una emergencia (deja de sembrar) | −0.3 | `pipas`, `rocas` (quitar) |
+| cada celda de una roca que se deja | −2.5 (se pierde esta temporada y estorba las siguientes) | `rocas` (rodear) |
+
+Es Q-learning de semi-Markov: una decisión junta la recompensa descontada (γ = 0.97) de los pasos que siguen hasta la
+siguiente decisión del mismo agente (o hasta que la decisión surte todo su efecto: se apagó el fuego, se quitó la
+roca, o pasa su horizonte), y se actualiza `Q(s,a) += α (R + γ^k max Q(s',·) − Q(s,a))` con α = max(0.05, 1/n^0.7).
+
+## Seguridad
+
+Las reglas de la propuesta no se aprenden:
+
+- cada decisión solo escoge entre acciones seguras (por ejemplo, `rodear` solo si quedan celdas después del tramo, `ceder` solo si hay a dónde quitarse, y nunca se espera para siempre);
+- el tractor sigue alejándose del fuego antes de cualquier decisión, sus rutas siguen rodeando la zona prohibida y la capa reactiva sigue frenando cualquier entrada peligrosa.
+
+Con acciones totalmente al azar (épsilon = 1) en 160 corridas con todos los eventos juntos: 0 choques, 0 entradas a zona
+prohibida o al fuego, 0 reportes reales descartados, 0 trabajo repetido y ninguna corrida estancada.
+
+## Entrenamiento
+
+```bash
+python -m siembra.aprendizaje entrenar --episodios 3000            # escribe config/q_m3.json
+python -m siembra.aprendizaje entrenar --episodios 1000 --continuar  # sigue con la tabla que ya hay
+python -m siembra.aprendizaje evaluar --semillas 10                 # M3 reglas contra M3 + Q (semillas 9000+)
+```
+
+Cada episodio es una corrida al azar (5 a 80 ha, 2 a 4 tractores, incendio, rocas, obstáculo, falla, mensajes perdidos y
+reportes falsos en distintas combinaciones), con épsilon-greedy de 0.35 a 0.05. Los episodios corren en paralelo por
+bloques; el proceso principal aplica las transiciones a la tabla. `evaluar` escribe `resultados/q_m3_evaluacion.csv`,
+`resultados/q_m3_politica.csv` (la mejor acción aprendida por estado) y las figuras `q_m3_curva.png` y
+`q_m3_comparacion.png`.
+
+Para usar la tabla en una corrida: `aprendizaje.activo = true` (sección `aprendizaje` de `config/parametros.json`). El
+servidor para Unity la usa siempre en su escenario M3. Con `aprendizaje.modo = "aprender"` también sigue aprendiendo en
+la corrida (actualiza la tabla en memoria).
+
+## Resultados
+
+**Curva de aprendizaje** (`resultados/q_m3_curva.png`, `q_m3_aprendizaje_banco.csv`). Corrida desde cero de 4000
+episodios; cada 250 se evalúa la tabla sin explorar en un banco fijo de 15 corridas (incendio en 20 y 40 ha, y todo
+junto en 20 ha, con 2 a 4 tractores). Con la tabla vacía es igual a las reglas; a los 250 episodios ya mejora y se queda
+mejor el resto del entrenamiento:
+
+| Episodios | Área quemada (ha) | Cobertura | Estorbos a la pipa/grúa |
+|---|---|---|---|
+| 0 (= reglas) | 6.45 | 0.691 | 0.40 |
+| 250 | 4.57 | 0.784 | 0.13 |
+| 1000 | 3.65 | 0.829 | 0.27 |
+| 2500 | 3.73 | 0.825 | 0.00 |
+| 3000–3500 | 3.75–3.82 | 0.821–0.824 | 0.13–0.20 |
+| 4000 | 4.90 | 0.768 | 0.13 |
+
+Oscila porque cada punto son 15 corridas con fuego (muy variables) y épsilon sigue explorando.
+
+**Tabla final** (`config/q_m3.json`, 6500 episodios: 4000 con el diseño anterior de pipas y 2500 con el actual).
+Comparada contra la tabla desde cero en 240 corridas que ninguna vio (semillas 9000+), fue la mejor, así que es la que
+se usa (la desde cero mejoraba más en su banco de 20–40 ha, pero en 80 ha quemaba 15.2 ha contra 11.8 de las reglas).
+
+M3 con reglas contra M3 con Q-learning, pareado por semilla (240 corridas: incendio 20 ha, incendio 80 ha, rocas 20 ha y
+todo junto 20 ha; 2, 3 y 4 tractores; 20 semillas; `resultados/q_m3_evaluacion.csv`, `q_m3_comparacion.png`):
+
+| Métrica | Reglas | Q-learning | Diferencia (IC 95 %) |
+|---|---|---|---|
+| Área quemada (ha) | 6.12 | 5.66 | −0.45 ± 0.77 |
+| Cobertura | 0.800 | 0.816 | +0.015 ± 0.024 |
+| Costo por ha ($) | 15,033 | 14,289 | −744 ± 1,195 |
+| Tiempo total (h) | 18.40 | 18.62 | +0.22 ± 0.24 |
+| Choques, entradas prohibidas o al fuego, estancadas | 0 | 0 | — |
+
+| Escenario | Quemado reglas → Q (ha) | Cobertura reglas → Q | Costo/ha reglas → Q |
+|---|---|---|---|
+| Incendio 20 ha | 5.66 → 4.79 | 0.72 → 0.76 | 19,963 → 17,883 |
+| Incendio 80 ha | 11.83 → 11.08 | 0.85 → 0.86 | 9,491 → 9,042 |
+| Rocas 20 ha | 0 → 0 | 0.99 → 0.99 | igual (aprendió a rodear, como la regla) |
+| Todo junto 20 ha | 6.99 → 6.79 | 0.64 → 0.65 | 23,802 → 23,355 |
+
+Lectura honesta: con Q-learning M3 quema un poco menos, siembra un poco más y cuesta ~5 % menos por hectárea, a cambio de
+~13 minutos más de trabajo; la diferencia va a favor en todos los escenarios con fuego pero cabe dentro del intervalo de
+confianza (el fuego varía muchísimo de una semilla a otra). Las reglas de M3 ya eran buenas; lo que se gana es adaptar
+la reacción a cada situación sin escribir reglas nuevas, sin perder ninguna garantía de seguridad.
+
+Lo que aprendió (`resultados/q_m3_politica.csv`, la mejor acción por estado):
+
+- **Hilera**: espera cuando ya va una pipa en camino y el tramo bloqueado es corto; rodea cuando quedan muchas celdas
+  después del tramo; suelta la hilera cuando el tramo bloqueado es largo o el fuego es grande.
+- **Paso**: se quita del camino cuando la pipa o la grúa está pegada y el tractor está libre; sigue trabajando cuando la
+  grúa pasa a 2–3 celdas (ella lo rodea).
+- **Pipas**: casi siempre manda una; manda todas las libres cuando el fuego es grande o crece rápido lejos de la estación.
+- **Rocas**: las rodea (quitar una roca chica tarda más de lo que vale la celda). Los restos de la avioneta sí se quitan
+  siempre, por regla (es chatarra en medio del campo).
+
+Una ablación (pareada, 180 corridas por variante) mostró que cada decisión aprendida ayuda poco por separado (hilera y
+paso a favor; pipas sola, no) y que juntas es la mejor combinación; por eso se usan las cuatro
+(`aprendizaje.decisiones` permite escoger).
+
+**En el juego** el M3 sigue aprendiendo: el servidor usa `aprendizaje.modo = "aprender"` con épsilon 0.03 y guarda lo
+aprendido en `config/q_m3_juego.json` al terminar cada partida (la tabla entrenada no se toca; para volver a empezar,
+se borra ese archivo). Además, en el juego el fuego se propaga con 0.015 en vez de 0.02: con varios incendios a la vez
+(fuego, avioneta y explosión) ardía medio campo (~44 de 80 ha); con 0.015 el fuego se ve crecer y el coordinador alcanza
+a contenerlo (~6 ha, cobertura 92 %). Experimentos y entrenamiento usan el 0.02 del equipo.
+
+## Eventos nuevos
+
+- **Rocas que salen** (`eventos.rocas`): durante la corrida va saliendo una roca de 1×1 a `tam_max`×`tam_max` cada
+  `cada_pasos` en promedio (hasta `max_rocas`), en celdas de trabajo lejos de los tractores. Si una sale sobre algo
+  sembrado, esa celda se pierde. El coordinador la confirma como cualquier obstáculo y decide si la rodea o la quita.
+- **Quitar una roca**: misión `quitar` con la grúa (`HERRAMIENTA["quitar"] = "grua"`). Al terminar, esas celdas vuelven
+  a ser tierra sin surcar y el gestor reabre sus hileras. Si el aviso se pierde, el coordinador lo nota desde arriba.
+- **Eventos desde fuera** (`Eventos.inyectar`, los usa el servidor en vivo para Unity): `incendio` (en una celda),
+  `roca`, `avioneta` (escombros 2×2 + fuego alrededor), `falla` (un tractor se descompone) y `explosion` (se
+  descompone para siempre y prende fuego alrededor; la grúa lleva sus restos a la orilla del patio).
+
+## Servidor para Unity (M3 en vivo)
+
+El escenario M3 (tecla 3) usa la tabla aprendida y rocas que salen solas. Es **en vivo**: el modelo no se adelanta más
+de 12 pasos a lo que Unity ya pidió, así un evento del usuario se ve casi al momento, y acepta
+`POST /api/simulaciones/{id}/eventos`. Cada frame de M3 trae `m3` con los cambios del fuego y las rocas, la zona
+prohibida, los remolques, los tractores destruidos y lo nuevo del registro (incluidas las decisiones de Q-learning con su
+motivo). El contrato completo para Unity está en `Tractorgobrrr\M3_Unity_Trabajo\CONTRATO_M3_UNITY.md`. M0, M1 y M2
+mandan exactamente lo mismo que antes.
+
+## Eventos al azar, cambio de implemento y control remoto (29/11/2026, tarde)
+
+**Eventos al azar** (`eventos.azar`, apagado en los experimentos; prendido en el juego). Cada paso, con probabilidad
+`1/cada_pasos`, sale un evento escogido con estos pesos: roca 0.55, incendio 0.20, avioneta 0.09, falla 0.10 y
+explosión 0.06 en el juego (en `config/parametros.json` el defecto es 0.50 / 0.24 / 0.10 / 0.10 / 0.06 y uno cada
+220 pasos). Si ya hay fuego, un incendio, una avioneta o una explosión se vuelve roca. Si no se puede descomponer
+ningún tractor, sale una roca en su lugar. El incendio y la avioneta caen a 5 celdas o más de los tractores. En el juego
+sale uno cada 400 pasos (unos 40 s): con uno cada 220 salían ~70 por partida y ardía el 20 % del campo; así salen ~35
+(16 partidas de 80 ha: cobertura 0.857, 10.9 ha quemadas en promedio, 0 corridas estancadas, 0 violaciones).
+
+**El último tractor no se descompone ni explota** (`falla_externa`): no habría quién lo remolque ni quién termine el campo.
+
+**Cambio de implemento** (`coordinador.cambio_implemento`, cada `periodo_implemento` pasos). Cuando ya explotó algún
+tractor y no queda ninguno de una labor (abrir la tierra o sembrar), el coordinador le pide a uno de la otra que vaya a
+la estación a cambiar de implemento (`agente.cambio_implemento_min`, el mismo cambio que ya hacía M0 con un solo
+tractor, ahora en los dos sentidos). La regla:
+
+- si quedan 2 o más de la otra labor, uno cambia ya (el que esté libre o más cerca de terminar su hilera);
+- si queda uno solo, primero termina lo suyo que ya se puede trabajar y luego cambia (cambiar de ida y vuelta cuesta);
+- cambia también si su labor no avanza en 150 pasos (por ejemplo, la sembradora espera un surco que ya nadie va a abrir)
+  o si lleva 60 pasos sin nada que hacer;
+- no cambia si la labor a la que iría tampoco tiene nada que trabajar ahorita, y el mismo tractor no vuelve a cambiar
+  en 300 pasos (salvo que su labor ya acabó): sin esto, en el estrés iban y venían (hasta 22 cambios en una corrida).
+
+La corrida no termina mientras falte una labor que alguien puede hacer cambiando. Con un solo tractor que queda, abre lo
+que falta, cambia, siembra todo y termina (pruebas: 2 y 3 tractores con 1–3 explosiones, cobertura 0.993–0.998).
+
+La decisión `implemento` (Q-learning: `esperar` o `cambiar`, solo cuando las dos tienen sentido; recompensa: lo que
+trabaja toda la flota menos 0.1 por tractor y paso, horizonte 200) existe pero **está apagada por defecto**
+(`aprendizaje.decisiones`). Entrenada 1500 episodios con explosiones frecuentes, contra la regla en 108 pares de
+corridas que no vio: cobertura −0.018 ± 0.012, +8.0 ± 2.5 h de trabajo y +0.5 ± 0.46 ha quemadas — peor. Dos causas:
+(1) un error que ya se corrigió: al escoger `cambiar` la decisión se cerraba con recompensa 0, así que `cambiar` siempre
+valía 0; (2) con gamma 0.97 por paso la decisión solo "ve" ~30 pasos y cambiar cuesta tiempo en la estación al
+momento y paga mucho después. Para aprenderla bien haría falta otro descuento (por decisión) o una recompensa al final
+de la corrida. La tabla y su evaluación están en `resultados/entrenamiento_extra_29nov/`.
+
+**Control remoto** (`servidor/remoto.py` y `servidor/remoto.html`). Otra persona en la misma red abre
+`http://<ip-de-esta-pc>:8767/?c=<código>` en su navegador (también en el celular): ve el campo en vivo (tierra, surcos,
+siembra, rocas, fuego, zona prohibida, restos de la avioneta y los tractores con su implemento) y escoge dónde sale una
+roca (1×1 a 3×2), dónde empieza un incendio o dónde se estrella una avioneta, o qué tractor se descompone o explota (o
+que escoja el juego). La nuke no está: solo se activa tecleando NAZI en el juego.
+
+- Escucha en `0.0.0.0:8767` (`--remoto-puerto`, `TRACTORGOBRRR_REMOTO_PUERTO`; 0 = apagado). La API de Unity sigue solo
+  en 127.0.0.1. Aquí solo se puede ver el campo y mandar eventos a la partida M3 en pantalla.
+- Código de 4 dígitos al azar por cada vez que arranca el backend (`TRACTORGOBRRR_CODIGO_REMOTO` lo fija); sale en la
+  consola del backend, en `GET /api/remoto` y en el panel del M3 del juego (tecla L) junto con la liga.
+- Entre un evento y otro hay que esperar 3 s; cuerpo de 2 KB máximo; todo se valida (tipo, celda dentro del campo,
+  nombre del tractor).
+- Mientras la página esté abierta (pregunta el estado cada medio segundo), el azar se pausa: los eventos los manda esa
+  persona. A los 4 s de cerrarla vuelve el azar. Cada frame de M3 trae `remoto` (1 = conectada) y `azar`.
+- Avioneta: la del azar o la de la otra persona no se aplica en el backend; se le pide a Unity (`m3.pedidos`), que corre
+  la cinemática de siempre y al estrellarse la manda con `"por": "remoto"` o `"azar"`. Si otra cinemática ocupa la
+  pantalla, Unity reintenta y a los 12 s la manda sin cinemática. Sin Unity (entrenamiento, experimentos) se aplica
+  directo.
+- Cada evento inyectado trae `origen` (`""`/`unity`, `remoto` o `azar`); Unity avisa en pantalla lo de la otra persona
+  y lo del azar (menos las rocas del azar, que son muchas).
+- Windows: la primera vez que el backend escucha en la red, el firewall pregunta si deja pasar a Python
+  (`C:\Python314\python.exe`, al que llama el `python.exe` del `.venv`). Con la red marcada como Pública, Windows
+  bloquea por defecto las conexiones de otros equipos: márquenla como Privada en Configuración > Red e Internet > Wi-Fi.
+
+Pruebas en `tests/test_azar_remoto.py` (17): validación, el azar saca sobre todo rocas, en pausa no saca nada, la avioneta
+se le pide a Unity y regresa, el último tractor no se descompone, el cambio de implemento termina el campo en 3 casos, sin
+explosiones no cambia nadie, con la tabla vacía el cambio es igual que la regla, una tabla vieja sin `implemento` se
+carga, y el control remoto (código, página, eventos, espera de 3 s, pausa del azar y `GET /api/remoto`).
+
+**Más entrenamiento (29/11, tarde).** Desde la tabla de 6500 episodios, +500 (7000) y luego +2500 (9500), con poca
+exploración (épsilon 0.15 → 0.03). Contra la de 6500, en los mismos 120 pares de corridas de evaluación: 7000 quedó
+igual (quemado +0.06 ± 0.79 ha, cobertura −0.002 ± 0.026) y 9500 peor (quemado +0.61 ± 0.69 ha, cobertura
+−0.015 ± 0.028, 1 corrida estancada). Con el alfa mínimo de 0.05 y retornos con mucho ruido (el fuego), seguir
+entrenando en los mismos escenarios mueve la tabla sin mejorarla. Se quedó la de 6500 en `config/q_m3.json`; las otras
+están en `resultados/entrenamiento_extra_29nov/`.
+
+## Arreglos al M3 de la revisión (29/11/2026)
+
+Encontrados con una prueba de estrés (todos los eventos juntos y mensajes perdidos) y en campos de 80 ha:
+
+1. **Pipas automáticas** (`coordinador.n_pipas = null`, `ha_por_pipa = 30`): con una sola pipa, en 80 ha el fuego crecía
+   más rápido de lo que ella sola alcanza a apagar y se quemaba casi todo el campo en 3 de 5 semillas. Ahora 80 ha
+   tienen 3 pipas (20 ha siguen con 1).
+2. **Pedidos de pipa repetidos**: sin tractor libre, cada vez que el fuego crecía se acumulaba otro pedido; al apagarse
+   se abrían subastas para un fuego que ya no existía. Ahora hay un solo pedido a la vez y se descartan al apagarse.
+3. **Corridas "estancadas" que no lo estaban**: apagar fuego y remolcar ya cuentan como avance.
+4. **Candado en la estación**: el tractor con turno no podía llegar porque los que esperaban en la puerta le tapaban
+   el paso, y daba vueltas hasta quedarse sin diésel. Ahora pierde su turno quien ya debía haber llegado y sigue lejos,
+   y un tractor que va y viene entre dos celdas junto a la estación espera unos pasos.
+5. **Hilera que empezaba en una roca**: nadie la tomaba (no se oferta por una hilera que empieza en zona prohibida) y la
+   corrida se estancaba. La zona ahora dice qué celdas son roca y los tractores empiezan después de ella.
+6. **Roca junto a la meta**: a 2 celdas el planificador usaba la distancia Manhattan y "esperar" salía más barato que
+   rodear; ahora usa la distancia real. Si la única entrada a su hilera pasa por celdas que le faltan, ya puede pisarlas.
+7. **Dos tractores trabados frente a frente** junto a una roca: el que lleva demasiado sin trabajar (sin que sea una
+   espera a propósito) suelta la hilera y se hace a un lado.
+8. **Métrica de trabajo repetido**: contaba celdas quemadas como "ya hechas"; ahora cuenta las hechas al principio del
+   tramo que se vuelve a anunciar (lo que de verdad sería repetir trabajo).
+9. Otros: el coordinador vuelve a despertar a un tractor "terminado" si hay hileras abiertas de su labor (el aviso se
+   pudo perder), una falla del usuario no se aplica a un tractor junto a la estación, la interfaz web del modelo
+   sustituto lee el cuerpo antes de contestar un error (en Windows se cortaba la conexión) y en la vista 2D ya no se
+   enciman las etiquetas.
+
+M0, M1 y M2 no cambiaron: la salida para Unity de 36 corridas (M0–M2, 1 a 4 tractores, 3 semillas) es idéntica byte por
+byte a la de antes.

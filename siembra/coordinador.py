@@ -24,7 +24,8 @@ INF = 10 ** 9
 # Modo lógico del tractor durante una misión del coordinador (los demás están en agentes.py)
 M_MISION = 7
 EMERGENCIA = "emergencia"
-HERRAMIENTA = {"apagar": "pipa", "remolcar": "grua"}
+EN_RUTA_ = "en_ruta"
+HERRAMIENTA = {"apagar": "pipa", "remolcar": "grua", "quitar": "grua"}
 
 
 def _celda(c):
@@ -86,6 +87,17 @@ class Coordinador:
         self.historia_zona = []       # [{"t", "celdas", "fuego"}] cada vez que cambia la zona
         self.incendio_activo = False
         self.ref_fuego = 0            # tamaño del fuego cuando se mandó la pipa (para revisar el plan)
+        self.bajas = set()            # tractores que explotaron: no vuelven a trabajar
+        self.rocas_decididas = set()  # ids de rocas sobre las que ya decidió (rodear o quitar)
+        self.quitadas = set()         # celdas de rocas que ya se quitaron
+        self.q_ref_fuego = 0          # tamaño del fuego en la última decisión de pipas (Q-learning)
+        self.cambios_pedidos = {}     # tractor -> (implemento al que cambia, paso en que se le pidió)
+        self.n_cambios_implemento = 0
+        self.q_implemento = {}        # labor que falta -> (paso, estado, acción) de la última decisión
+        self.ocioso_desde = {}        # tractor -> paso desde el que su latido dice que no tiene nada que hacer
+        self.avance_labor = {}        # labor -> (celdas trabajadas, último paso en que avanzó o estuvo ocupada)
+        self.ultimo_cambio = {}       # tractor -> paso en que se le pidió su último cambio de implemento
+        self.falta_labor = False      # falta una labor que un tractor de la otra puede hacer cambiando
         # métricas
         self.n_subastas = 0
         self.n_replanes = 0
@@ -116,6 +128,10 @@ class Coordinador:
         self._cerrar_subastas(t)
         self._abrir_pendientes(t)
         self._revisar_planes(t)                          # 5. revisar el plan
+        if t % 30 == 0:
+            self._despertar_terminados(t)
+        if self.p.get("cambio_implemento", True) and t % self.p.get("periodo_implemento", 25) == 0:
+            self._revisar_implementos(t)
         self._actualizar_zona(t)                         # 4. actuar (avisar a todos)
         if self.repetir_zona == t:
             self._difundir(t, "inform", self._contenido_zona())   # el aviso de zona se manda dos veces
@@ -168,6 +184,13 @@ class Coordinador:
             self.fuego.pop(c, None)
         if apagados and self.fuego:
             self._mandar_objetivo(t)
+        # Una roca que ya no está (la grúa la quitó y su aviso se perdió): deja de ser zona prohibida
+        vistas = set()
+        for k in sectores:
+            vistas |= set(self._franja(k))
+        ya_no = sorted(c for c in self.obst if c[0] in vistas and c not in ev.celdas_obstaculo)
+        if ya_no:
+            self._roca_quitada(t, ya_no, None, "desde arriba ve que esa roca ya no está")
         if nuevos_fuego:
             self._confirmar(t, "incendio", nuevos_fuego, "lo vio desde arriba en su revisión")
         if nuevos_obst:
@@ -230,12 +253,25 @@ class Coordinador:
                 self._mandar_objetivo(t)
         elif ev == "verificacion":
             self._resultado_verificacion(t, e, c)
+        elif ev == "roca_quitada":
+            self._roca_quitada(t, [_celda(x) for x in c.get("celdas", [])], e,
+                               f"{e} quitó la roca", c.get("roca"))
+            mi = self._mision_de(e)
+            if mi is not None:
+                mi["fase"] = "devolver"
         elif ev == "entregado":
             mi = self._mision_de(e)
             nombre = c.get("remolcado")
-            self.anotar(t, "aviso", "remolque", f"{e} dejó a {nombre} en la estación; empieza su reparación",
-                        tractor=e)
+            destruido = getattr(self.m.tractor(nombre), "destruido", False)
+            if destruido:
+                self.bajas.add(nombre)
+                self.anotar(t, "aviso", "remolque", f"{e} dejó los restos de {nombre} en la estación; "
+                            "ese tractor ya no vuelve a trabajar", tractor=e)
+            else:
+                self.anotar(t, "aviso", "remolque", f"{e} dejó a {nombre} en la estación; empieza su reparación",
+                            tractor=e)
             self.m.marcar("t_remolque_entregado", t)
+            self.m.ultimo_progreso = max(self.m.ultimo_progreso, t)
             self.entregados.add(nombre)
             if mi is not None:
                 mi["fase"] = "devolver"
@@ -344,6 +380,8 @@ class Coordinador:
                                     f"reporte de {r['emisor']} confirmado con su vista reciente")
                 elif r["clase"] == "incendio" and any(c in self.vista_quemada for c in r["celdas"]):
                     self._cerrar_reporte(t, r, "ya_no_arde", "lo vio hace poco — ya se quemó y no arde")
+                elif r["clase"] == "obstaculo" and any(c in self.quitadas for c in r["celdas"]):
+                    self._cerrar_reporte(t, r, "ya_no_esta", "lo vio hace poco — esa roca ya se quitó")
                 else:
                     self._cerrar_reporte(t, r, "descartado", "vio esa zona hace poco y no hay nada")
                     self._enviar(t, "inform", r["emisor"], {"evento": "descartado", "reporte": r["id"],
@@ -360,7 +398,7 @@ class Coordinador:
         r["t_decision"] = t
         ev = self.m.eventos   # solo para las métricas; no entra en la decisión
         r["hay_al_decidir"] = any(ev.ardiendo(c) or c in ev.celdas_obstaculo for c in r["celdas"])
-        verbo = {"confirmado": "Confirma", "descartado": "Descarta", "ya_no_arde": "Registra",
+        verbo = {"confirmado": "Confirma", "descartado": "Descarta", "ya_no_arde": "Registra", "ya_no_esta": "Registra",
                  "ya_conocido": "Ya conocía"}[estado]
         texto = f"{verbo} el reporte de {r['emisor']} ({r['clase']} en {list(r['celdas'][0])})"
         if estado == "descartado":
@@ -445,22 +483,28 @@ class Coordinador:
                 any(s["tipo"] == "apagar" for s in self.subastas.values())
             if not hay_mision:
                 self.ref_fuego = len(self.fuego)
-                self.pendientes.append(("apagar", min(nuevas), {}))
+                n = self._decidir_pipas(t, regla="una_mas", minimo=1)
+                for i in range(max(1, n)):
+                    self.pendientes.append(("apagar", min(nuevas), {"lote": t, "i": i} if i else {}))
             else:
                 self._mandar_objetivo(t)
         else:
+            nuevas = [c for c in nuevas if c not in self.quitadas or c in self.m.eventos.celdas_obstaculo]
+            if not nuevas:
+                return
             self.obst |= set(nuevas)
             self.m.marcar("t_deteccion_obstaculo", t)
             self.m.marcar("t_respuesta_obstaculo", t)
             self.anotar(t, "decision", "obstaculo",
                         f"Confirma un obstáculo nuevo ({len(nuevas)} celdas); marca zona prohibida y avisa para que rodeen",
                         motivo)
+            self._decidir_rocas(t, nuevas)
 
     # ------------------------------------------------------------------ fallas
     def _vigilar_tractores(self, t):
         espera_ping = 2 * self.m.c["retraso_max"] + 3
         for n, tr in self.tractores.items():
-            if n in self.fallados:
+            if n in self.fallados or n in self.bajas:
                 continue
             s = self.sospechosos.get(n)
             if s is None:
@@ -610,6 +654,231 @@ class Coordinador:
             return True
         return False
 
+    def _roca_quitada(self, t, celdas, quien, motivo, roca=None):
+        celdas = {c for c in celdas if c in self.obst or c not in self.quitadas}
+        if not celdas:
+            return
+        self.obst -= celdas
+        self.vista_obst -= celdas
+        self.quitadas |= celdas
+        for celda in celdas:
+            self.m.gestor.reabrir_celda(celda, libre=True)
+        self.anotar(t, "aviso", "roca", f"Ya no hay roca en {[list(x) for x in sorted(celdas)[:4]]}; esas celdas "
+                    "se vuelven a trabajar", motivo, quien or "")
+        if self.m.aprendiz is not None:
+            ids = {roca} if roca else {r["id"] for r in self.m.eventos.rocas if set(r["celdas"]) & celdas}
+            for rid in ids:
+                self.m.aprendiz.terminar("coord", f"rocas:{rid}")
+
+    def _despertar_terminados(self, t):
+        """Hay hileras abiertas de una labor y un tractor de esa labor dice en su latido que ya terminó (se
+        perdió el aviso de "reactivar" del gestor, por ejemplo tras quitar una roca): se lo vuelve a mandar."""
+        from .agentes import GESTOR
+        g = self.m.gestor
+        abiertas = {k[0] for k, v in g.tareas.items() if v["estado"] == "abierta"}
+        for n, tr in self.tractores.items():
+            tipo = g.impl.get(n)
+            if tipo not in abiertas or n in self.fallados or n in self.bajas or n in g.fallados:
+                continue
+            if tr["info"].get("modo") == "terminado" and tr["info"].get("mision") is None:
+                g.terminados.discard(n)
+                self.m.bus.enviar(t, "inform", GESTOR, n, {"evento": "reactivar", "tipo": tipo, "x": -1})
+
+    # ------------------------------------------------------------------ cambio de implemento
+    def _implemento_de(self, n):
+        """El implemento de un tractor según su último latido (al principio, el que traía)."""
+        return self.tractores[n]["info"].get("implemento") or self.m.tractor(n).implemento
+
+    def _trabajo_por_labor(self):
+        """Celdas que le faltan a cada labor y las que se pueden trabajar ahorita: las de las hileras que el gestor
+        todavía tiene abiertas (sin surcar para el surcador; surcadas sin sembrar para la sembradora)."""
+        from .campo import LIBRE, SURCADA
+        campo = self.m.campo
+        por = {"surcar": 0, "sembrar": 0}
+        for (tipo, x), v in self.m.gestor.tareas.items():
+            if v["estado"] == "completa":
+                continue
+            objetivo = LIBRE if tipo == "surcar" else SURCADA
+            por[tipo] += sum(1 for c in campo.columnas[x] if campo.est[c[0]][c[1]] == objetivo)
+        return ({"surcador": por["surcar"], "sembradora": por["surcar"] + por["sembrar"]},
+                {"surcador": por["surcar"], "sembradora": por["sembrar"]})
+
+    def _revisar_implementos(self, t):
+        """Ya explotó algún tractor y no queda ninguno de una labor: uno de la otra cambia de implemento en la
+        estación. Regla: si quedan dos o más de la otra labor, uno cambia ya; si queda uno solo, primero termina
+        lo suyo que se pueda trabajar (cambiar de ida y vuelta cuesta). El Q-learning decide en ese caso si espera o
+        cambia ya; si no le queda nada suyo que hacer, cambia siempre."""
+        from .agentes import SEMBRADORA, SURCADOR
+        self.falta_labor = False
+        perdidos = {n for n in self.tractores if n in self.bajas or getattr(self.m.tractor(n), "destruido", False)}
+        if not perdidos:
+            return
+        vivos = [n for n in self.tractores if n not in perdidos]
+        for n in vivos:
+            info = self.tractores[n]["info"]
+            if info.get("modo") in ("libre", "terminado") and info.get("mision") is None:
+                self.ocioso_desde.setdefault(n, t)
+            else:
+                self.ocioso_desde.pop(n, None)
+        for n, (obj, t0) in list(self.cambios_pedidos.items()):
+            if n in perdidos or self._implemento_de(n) == obj:
+                del self.cambios_pedidos[n]
+            elif t - t0 > 400:
+                # No ha cambiado: se perdió el pedido (o sigue ocupado en una misión); se le repite
+                self._enviar(t, "request", n, {"evento": "cambiar_implemento", "a": obj})
+                self.cambios_pedidos[n] = (obj, t)
+        if not vivos:
+            return
+        restante, disponible = self._trabajo_por_labor()
+        nombre = {SURCADOR: "abrir la tierra (surcador)", SEMBRADORA: "sembrar (sembradora)"}
+        for falta in (SURCADOR, SEMBRADORA):
+            otro = SEMBRADORA if falta == SURCADOR else SURCADOR
+            if restante[falta] == 0:
+                continue
+            if any(self._implemento_de(n) == falta or self.cambios_pedidos.get(n, ("",))[0] == falta for n in vivos):
+                continue
+            del_otro = [n for n in vivos if self._implemento_de(n) == otro]
+            if any(n not in self.fallados for n in del_otro):
+                self.falta_labor = True   # la corrida no termina mientras alguien pueda hacer esa labor
+            # Sin ir y venir: el que acaba de cambiar no vuelve a cambiar en 300 pasos (salvo que su labor ya acabó)
+            candidatos = [n for n in del_otro if n not in self.fallados and n not in self.cambios_pedidos
+                          and (restante[otro] == 0 or t - self.ultimo_cambio.get(n, -10 ** 9) >= 300)]
+            if not candidatos:
+                continue
+            n_otro, disp = len(del_otro), disponible[otro]
+            ociosos = all(t - self.ocioso_desde.get(n, t) >= 60 for n in del_otro if n not in self.fallados)
+            # Sin avance: lo que queda de su labor no se puede trabajar (espera un surco que ya nadie va a abrir)
+            hechas = self.m.campo.n_surcadas if otro == SURCADOR else self.m.campo.n_sembradas
+            ocupados = any(self.tractores[n]["info"].get("mision") is not None
+                           or self.tractores[n]["info"].get("modo") in ("deposito", "servicio", "fuera") for n in del_otro)
+            previo = self.avance_labor.get(otro)
+            if previo is None or previo[0] != hechas or ocupados:
+                self.avance_labor[otro] = (hechas, t)
+            sin_avance = t - self.avance_labor[otro][1] >= 150
+            if disponible[falta] == 0 and n_otro == 1:
+                continue   # lo que le falta a esa labor tampoco se puede trabajar ahorita: cambiar no sirve de nada
+            if disp == 0 or ociosos or sin_avance:
+                accion, motivo = "cambiar", f"ya no le queda nada que {nombre[otro].split(' (')[0]} ahorita"
+            else:
+                regla = "cambiar" if n_otro >= 2 else "esperar"
+                accion = regla
+                motivo = (f"quedan {n_otro} tractores de la otra labor: uno cambia ya" if regla == "cambiar" else
+                          "es el único que queda: primero termina lo suyo que ya se puede trabajar")
+                ap = self.m.aprendiz
+                if ap is not None:
+                    from .aprendizaje import ACCIONES, estado_implemento
+                    estado = estado_implemento(falta, n_otro, disp, restante[falta])
+                    previa = self.q_implemento.get(falta)
+                    if previa is None or previa[1] != estado or t - previa[0] >= 150:
+                        acciones = ACCIONES["implemento"]
+                        a = ap.decidir(t, "coord", "implemento", estado, [0, 1], acciones.index(regla),
+                                       clave=f"implemento:{falta}",
+                                       texto=f"No queda nadie para {nombre[falta].split(' (')[0]}; de la otra "
+                                             f"labor quedan {n_otro} y tienen {disp} celdas por trabajar")
+                        self.q_implemento[falta] = (t, estado, acciones[a])
+                        if acciones[a] != regla:
+                            motivo = "lo aprendió con Q-learning"
+                    accion = self.q_implemento[falta][2]
+            if accion != "cambiar":
+                continue
+            self.avance_labor.pop(otro, None)
+            info = lambda n: self.tractores[n]["info"]
+            elegido = min(candidatos, key=lambda n: (info(n).get("modo") not in ("libre", "terminado"),
+                                                     info(n).get("mision") is not None,
+                                                     info(n).get("restantes") or 0,
+                                                     manhattan(self.tractores[n]["pos"], self.m.campo.deposito), n))
+            self._enviar(t, "request", elegido, {"evento": "cambiar_implemento", "a": falta})
+            self.cambios_pedidos[elegido] = (falta, t)
+            self.ultimo_cambio[elegido] = t
+            self.n_cambios_implemento += 1
+            self.q_implemento.pop(falta, None)
+            # La decisión sigue sumando recompensa (el tiempo en la estación y lo que trabaja después) hasta su horizonte
+            self.anotar(t, "decision", "implemento",
+                        f"Ya no queda ningún tractor para {nombre[falta].split(' (')[0]}: {elegido} cambia a "
+                        f"{falta} en la estación", motivo, tractor=elegido)
+
+    # ------------------------------------------------------------------ Q-learning del coordinador
+    def _libres_para_mision(self, t):
+        ocupados = self._ocupados_en_mision()
+        return [n for n, tr in self.tractores.items()
+                if n not in self.fallados and n not in self.bajas and n not in ocupados and n not in self.sospechosos
+                and t - tr["t"] <= self.limite_latido]
+
+    def _decidir_pipas(self, t, regla, minimo=0):
+        """Cuántas pipas manda ahora. La regla dice si manda (al confirmar el incendio y cuando crece más de lo
+        esperado); el Q-learning decide entonces si manda una o todas las que haya libres. Nunca manda menos que la
+        regla: aprender a no mandar ayuda resultó caro (el costo de un tractor distraído se ve al momento y el
+        beneficio de apagar a tiempo llega tarde)."""
+        from .aprendizaje import ACCIONES, estado_pipas
+        libres = len(self._libres_para_mision(t))
+        en_mision = sum(1 for mi in self.misiones.values() if mi["tipo"] == "apagar" and mi.get("fase") != "devolver") \
+            + sum(1 for p in self.pendientes if p[0] == "apagar") \
+            + sum(1 for v in self.subastas.values() if v["tipo"] == "apagar")
+        stock = self.stock["pipa"] - sum(1 for p in self.pendientes if p[0] == "apagar") \
+            - sum(1 for v in self.subastas.values() if v["tipo"] == "apagar")
+        disponibles = max(0, min(stock, libres))
+        # "una_mas" pide una pipa aunque ahorita no haya tractor libre (espera al primero que se libere), igual
+        # que la regla; "todas" pide una por cada tractor libre con pipa disponible
+        cuantas = {"nada": 0, "una_mas": 1, "todas": max(1, disponibles)}
+        ap = self.m.aprendiz
+        if ap is None or regla == "nada":
+            return max(minimo, cuantas[regla])
+        acciones = ACCIONES["pipas"]
+        permitidas = [acciones.index("una_mas"), acciones.index("todas")]
+        tam = len(self.fuego)
+        crec = tam / max(1, self.q_ref_fuego) if self.q_ref_fuego else 1.0
+        dep = self.m.campo.deposito
+        lejania = min((manhattan(dep, c) for c in self.fuego), default=0)
+        estado = estado_pipas(tam, crec, en_mision, libres, lejania)
+        a = ap.decidir(t, "coord", "pipas", estado, permitidas, acciones.index(regla) if regla in acciones else 0,
+                       texto=f"Incendio de {tam} celdas, {en_mision} pipa(s) en camino y {libres} tractor(es) libres")
+        self.q_ref_fuego = max(1, tam)
+        return max(minimo, cuantas[acciones[a]])
+
+    def _decidir_rocas(self, t, nuevas):
+        """Por cada roca nueva confirmada: rodearla (se pierden sus celdas) o mandar la grúa a quitarla. Los restos de
+        una avioneta siempre se quitan (es chatarra y combustible en medio del campo); las rocas, según lo aprendido
+        (sin Q-learning, se rodean como en el M3 original)."""
+        ap = self.m.aprendiz
+        ev = self.m.eventos
+        nuevas = set(nuevas)
+        for roca in ev.rocas:
+            celdas = [c for c in roca["celdas"] if c in nuevas]
+            if roca["origen"] != "avioneta" or not celdas or roca["id"] in self.rocas_decididas:
+                continue
+            self.rocas_decididas.add(roca["id"])
+            if len(self.m.orden) > 1:
+                self.pendientes.append(("quitar", min(celdas), {"roca": roca["id"], "celdas": [list(c) for c in celdas]}))
+                self.anotar(t, "decision", "roca", f"Manda la grúa a quitar los restos de la avioneta en "
+                            f"{list(min(celdas))}", "chatarra en medio del campo: se quita siempre")
+        if ap is None:
+            return
+        from .aprendizaje import ACCIONES, R_ROCA_CELDA, estado_rocas
+        dep = self.m.campo.deposito
+        for roca in ev.rocas:
+            celdas = [c for c in roca["celdas"] if c in nuevas]
+            if not celdas or roca["id"] in self.rocas_decididas:
+                continue
+            self.rocas_decididas.add(roca["id"])
+            pendientes = sum(1 for c in _bola(celdas, 2, self.m.campo)
+                             if self.m.campo.es_trabajo(c) and self.vista_estado[c] in (-1, 2, 3))
+            libres = len(self._libres_para_mision(t))
+            gruas = self.stock["grua"] - sum(1 for p in self.pendientes if HERRAMIENTA.get(p[0]) == "grua")
+            estado = estado_rocas(len(celdas), pendientes, min(manhattan(dep, c) for c in celdas), libres, gruas)
+            acciones = ACCIONES["rocas"]
+            permitidas = [0] + ([1] if gruas > 0 and libres > 0 and len(self.m.orden) > 1 else [])
+            clave = f"rocas:{roca['id']}"
+            a = ap.decidir(t, "coord", "rocas", estado, permitidas, 0, clave=clave,
+                           texto=f"Roca nueva de {len(celdas)} celda(s) en {list(min(celdas))}")
+            if acciones[a] == "quitar":
+                self.pendientes.append(("quitar", min(celdas), {"roca": roca["id"],
+                                                                "celdas": [list(c) for c in celdas]}))
+                self.anotar(t, "decision", "roca", f"Manda la grúa a quitar la roca de {list(min(celdas))}",
+                            "lo aprendió con Q-learning")
+            else:
+                ap.recompensa("coord", R_ROCA_CELDA * len(celdas), clave=clave)
+                ap.terminar("coord", clave)
+
     # ------------------------------------------------------------------ subastas urgentes
     def _ocupados_en_mision(self):
         return {mi["tractor"] for mi in self.misiones.values()}
@@ -626,6 +895,10 @@ class Coordinador:
                 continue
             if tipo == "remolcar" and datos.get("remolcado") not in self.fallados:
                 continue   # ya no hace falta (resultó estar bien)
+            if tipo == "apagar" and not self.fuego:
+                continue   # el fuego ya se apagó mientras la misión esperaba
+            if tipo == "quitar" and not ({_celda(c) for c in datos.get("celdas", [])} & self.obst):
+                continue   # la roca ya no está
             if not self._subastar(t, tipo, objetivo, datos):
                 if not datos.get("_avisado"):
                     datos["_avisado"] = True
@@ -634,10 +907,15 @@ class Coordinador:
                 quedan.append((tipo, objetivo, datos))
         self.pendientes = quedan
 
+    def _espera_mision(self, tipo, datos):
+        """Ya hay una misión de ese tipo esperando tractor o en subasta (para no pedirla dos veces)."""
+        clave = datos.get("remolcado")
+        return any(p[0] == tipo and p[2].get("remolcado") == clave for p in self.pendientes) or             any(v["tipo"] == tipo and v["datos"].get("remolcado") == clave for v in self.subastas.values())
+
     def _subastar(self, t, tipo, objetivo, datos):
         ocupados = self._ocupados_en_mision()
         cand = [n for n, tr in self.tractores.items()
-                if n not in self.fallados and n not in ocupados and n not in self.sospechosos
+                if n not in self.fallados and n not in self.bajas and n not in ocupados and n not in self.sospechosos
                 and t - tr["t"] <= self.limite_latido and n != datos.get("remolcado")]
         if not cand:
             return False
@@ -668,6 +946,12 @@ class Coordinador:
                 self.anotar(t, "subasta", s["tipo"], "Nadie ofertó a tiempo; se repite la subasta",
                             "ofertas perdidas o tractores ocupados")
                 self.pendientes.append((s["tipo"], s["objetivo"], s["datos"]))
+                continue
+            if s["tipo"] == "apagar" and not self.fuego:
+                for _c, e, _o in ofertas:
+                    self._enviar(t, "reject-proposal", e, {"urgente": True, "id": sid})
+                self.anotar(t, "subasta", "apagar", "Cierra la subasta sin adjudicar; el fuego ya se apagó",
+                            "ya no cree que haya fuego")
                 continue
             costo, ganador, o = ofertas[0]
             herr = HERRAMIENTA.get(s["tipo"])
@@ -788,7 +1072,7 @@ class Coordinador:
                     self._enviar(t, "request", mi["tractor"], {"evento": "cancelar", "mision": mid})
                     self.anotar(t, "plan", "revisar", f"{mi['tractor']} no llega a revisar; se cancela y "
                                 "lo revisa desde arriba", "sin avance", mi["tractor"])
-                elif herr and self.stock[herr] > 0:
+                elif herr and self.stock[herr] > 0 and not self._espera_mision(mi["tipo"], mi.get("datos", {})):
                     self.pendientes.append((mi["tipo"], mi["objetivo"], mi.get("datos", {})))
                     self.anotar(t, "plan", mi["tipo"], f"{mi['tractor']} no avanza — manda a otro tractor a ayudar",
                                 f"{self.p['paciencia_plan']} pasos sin avance", mi["tractor"])
@@ -811,9 +1095,14 @@ class Coordinador:
                 if self.margen < self.p["margen_zona_max"]:
                     self.margen += 1
                     texto += f", agranda la zona prohibida (margen {self.margen})"
-                if self.stock["pipa"] > 0:
-                    self.pendientes.append(("apagar", min(self.fuego), {}))
-                    texto += " y manda a otro tractor a ayudar"
+                regla = "una_mas" if self.stock["pipa"] > 0 and not self._espera_mision("apagar", {}) else "nada"
+                n = self._decidir_pipas(t, regla=regla)
+                for i in range(n):
+                    self.pendientes.append(("apagar", min(self.fuego), {"lote": t, "i": i} if i else {}))
+                if n:
+                    texto += " y manda a otro tractor a ayudar" if n == 1 else f" y manda {n} pipas más"
+                elif self.stock["pipa"] > 0 and self._espera_mision("apagar", {}):
+                    texto += "; la ayuda que pidió sigue esperando a un tractor libre"
                 self.ref_fuego = len(self.fuego)
                 self.anotar(t, "plan", "apagar", texto, "el fuego creció más que el factor de crecimiento_fuego")
 
@@ -827,6 +1116,9 @@ class Coordinador:
         if tipo == "apagar":
             self.margen = self.p["margen_zona"]
             self.incendio_activo = False
+            self.pendientes = [p for p in self.pendientes if p[0] != "apagar"]
+            if self.m.aprendiz is not None:
+                self.m.aprendiz.terminar("coord", "pipas")
 
     def _mandar_objetivo(self, t):
         celdas = [list(c) for c in sorted(self.fuego)]
@@ -838,7 +1130,12 @@ class Coordinador:
     def _contenido_zona(self):
         return {"evento": "zona", "version": self.version_zona,
                 "celdas": [list(c) for c in sorted(self.zona)],
-                "fuego": [list(c) for c in sorted(self.zona_fuego)]}
+                "fuego": [list(c) for c in sorted(self.zona_fuego)],
+                # Obstáculos confirmados: a diferencia del fuego no se van, así que el tractor los da por
+                # perdidos (empieza la hilera después de ellos en vez de esperar a que se abra la zona)
+                "obst": [list(c) for c in sorted(self.obst)],
+                "quitadas": [list(c) for c in sorted(self.quitadas)],
+                "apagando": any(mi["tipo"] == "apagar" and mi.get("fase") != "devolver" for mi in self.misiones.values())}
 
     def _actualizar_zona(self, t):
         campo = self.m.campo
@@ -901,7 +1198,15 @@ class TractorM3:
         self.obst_visto = set()
         self.zona = frozenset()
         self.zona_fuego = frozenset()
+        self.zona_obst = frozenset()
+        self.zona_apagando = False
         self.zona_v = 0
+        self.destruido = False
+        self.q_trabajadas = 0         # Q-learning: celdas trabajadas ya contadas como recompensa
+        self.q_estorbo = 0            # Q-learning: pasos de este paso en que le tapó el camino a una emergencia
+        self.q_cede_hasta = -1        # se quitó del camino de una emergencia: espera quieto hasta este paso
+        self.q_cede_celda = None
+        self.q_paso_t = {}            # emergencia -> último paso en que decidió si le cede el paso
         self._vedadas = frozenset()
         self._perdidas_conocidas = frozenset()
         self.reportados = set()
@@ -911,6 +1216,7 @@ class TractorM3:
         self.remolcado_por = None
         self._fin_pendiente = False
         self.volver_terminado = False
+        self.cambio_pedido = None     # el coordinador le pidió cambiar a este implemento (falta esa labor)
 
     # ------------------------------------------------------------------ percepción
     def _percibir(self, t):
@@ -939,6 +1245,8 @@ class TractorM3:
                         continue
                     self.obst_visto.add(c)
                     nuevos_o.append(c)
+                elif c in self.obst_visto and c not in ev.celdas_obstaculo:
+                    self.obst_visto.discard(c)   # ya no está (la grúa la quitó)
         if m.coordinador is None:
             # Sin coordinador, el evento se "detecta" cuando el primer tractor lo ve (y él mismo lo esquiva)
             if nuevos_f:
@@ -1026,7 +1334,7 @@ class TractorM3:
         campo = self.model.campo
         propia = _bola(self.fuego_visto, 1, campo) if self.fuego_visto else set()
         self._vedadas = frozenset(self.zona | propia | self.obst_visto)
-        self._perdidas_conocidas = frozenset(self.fuego_visto | self.zona_fuego | self.obst_visto)
+        self._perdidas_conocidas = frozenset(self.fuego_visto | self.zona_fuego | self.obst_visto | self.zona_obst)
 
     def _bloq(self):
         m = self.model
@@ -1054,6 +1362,15 @@ class TractorM3:
         if self.modo == M_MISION:
             self._paso_mision(t)
             return True
+        if self.cambio_pedido is not None:
+            from .agentes import M_LIBRE, M_TERMINADO
+            if self.cambio_pedido == self.implemento or self.destruido:
+                self.cambio_pedido = None
+            elif self.modo in (M_LIBRE, M_TERMINADO) and self.mision is None and not self.reparando:
+                # Ya terminó su hilera: va a la estación a cambiar de implemento (después sigue el resto del paso)
+                self.fin_tipo = None
+                self.volver_terminado = False
+                self._ir_deposito(t, "cambio")
         return False
 
     def _en_peligro(self):
@@ -1100,6 +1417,11 @@ class TractorM3:
                 self.zona_v = c["version"]
                 self.zona = frozenset(_celda(x) for x in c["celdas"])
                 self.zona_fuego = frozenset(_celda(x) for x in c["fuego"])
+                self.zona_obst = frozenset(_celda(x) for x in c.get("obst", []))
+                self.zona_apagando = bool(c.get("apagando", False))
+                quitadas = {_celda(x) for x in c.get("quitadas", [])}
+                if quitadas:
+                    self.obst_visto -= quitadas
                 # Lo que el coordinador ya no cree que arda se olvida (salvo lo que acaba de ver arder)
                 self.fuego_visto = {x for x in self.fuego_visto
                                     if x in self.zona_fuego or self.t_fuego_visto.get(x, -INF) >= t - 1}
@@ -1124,6 +1446,13 @@ class TractorM3:
                                          "reporte": c["reporte"], "clase": c["clase"]})
             else:
                 self.model.bus.enviar(t, "inform", self.nombre, COORD, {"evento": "rechazo", "mision": c["mision"]})
+        elif p == "request" and ev == "cambiar_implemento":
+            if c.get("a") in ("surcador", "sembradora") and c["a"] != self.implemento and not self.destruido:
+                self.cambio_pedido = c["a"]
+                if self.siguiente:
+                    self._soltar_siguiente(t)   # la hilera que ya había ganado la toma otro
+            else:
+                self._latido(t, forzado=True)   # ya lo tiene: que el coordinador lo vea
         elif p == "query-if" and ev == "estado":
             self._latido(t, forzado=True)
         elif p == "query-if" and ev == "verificar":
@@ -1180,6 +1509,111 @@ class TractorM3:
             self.model.bus.enviar(t, "inform", self.nombre, COORD, {"evento": "rechazo", "mision": c["mision"]})
             return
         self._empezar_mision(t, c)
+
+    # ------------------------------------------------------------------ Q-learning del tractor
+    def q_hilera(self, t, c):
+        """Algo le estorba la siguiente celda de su hilera: esperar, rodear o soltar (None = sin Q-learning)."""
+        m = self.model
+        ap = m.aprendiz
+        if ap is None:
+            return None
+        from .aprendizaje import ACCIONES, estado_hilera
+        k = 0
+        while k < len(self.cola) and self.cola[k] in self._vedadas:
+            k += 1
+        tramo, despues = self.cola[:k], len(self.cola) - k
+        fuego = self.zona_fuego | self.fuego_visto
+        cerca_fuego = any(manhattan(x, f) <= self.model.p3["margen_zona_max"] + 1 for x in tramo[:5] for f in fuego) \
+            if fuego else False
+        causa = "fuego" if cerca_fuego else ("roca" if any(manhattan(x, o) <= 1 for x in tramo[:5]
+                                                           for o in self.zona_obst | self.obst_visto) else "zona")
+        estado = estado_hilera(causa, self.zona_apagando, len(self.zona_fuego), k, despues, self.espera_zona)
+        acciones = ACCIONES["hilera"]
+        limite = 2 * m.campo.largo_hilera
+        regla = "soltar" if self.espera_zona + 1 > limite and m.gestor is not None else "esperar"
+        permitidas = [0]
+        if despues > 0:
+            permitidas.append(1)
+        if m.gestor is not None:
+            permitidas.append(2)
+        if self.espera_zona > 6 * limite:
+            permitidas = [i for i in permitidas if i != 0] or permitidas   # no espera para siempre
+        texto = {"fuego": "el fuego le estorba la hilera", "roca": "una roca le estorba la hilera",
+                 "zona": "la zona prohibida le corta la hilera"}[causa]
+        a = ap.decidir(t, self.nombre, "hilera", estado, permitidas, acciones.index(regla),
+                       texto=f"{self.nombre}: {texto} ({len(tramo)} celdas, quedan {despues} después)")
+        return acciones[a]
+
+    def q_rodear(self):
+        """Brinca las celdas bloqueadas del frente de su hilera y sigue con las demás. Las que brinca no se
+        pierden: cuando la hilera se da por terminada, el coordinador las ve sin trabajar desde arriba y la
+        vuelve a anunciar desde ahí (lo mismo que con las celdas que tapaba un tractor descompuesto)."""
+        k = 0
+        while k < len(self.cola) and self.cola[k] in self._vedadas:
+            k += 1
+        if 0 < k < len(self.cola):
+            self.cola = self.cola[k:]
+            self.ruta = []
+            return True
+        return False
+
+    def q_ceder(self, t):
+        """¿Viene un vehículo de emergencia por donde está? Decide si se quita del camino. True si ya decidió
+        quedarse quieto o moverse este paso."""
+        from .agentes import M_LIBRE, M_NEGOCIA, M_TAREA, M_TERMINADO
+        from .planificador import astar
+        m = self.model
+        ap = m.aprendiz
+        if ap is None or self.mision is not None or m.es_emergencia(self):
+            return False
+        if t <= self.q_cede_hasta:
+            if self.q_cede_celda is not None and self.pos != self.q_cede_celda:
+                self.deseo = self.q_cede_celda if m.ocupante(self.q_cede_celda) is None else None
+                self.estado, self.intencion = EN_RUTA_, "ceder el paso"
+                if self.deseo is not None and m.cooperativo:
+                    m.reservas.liberar_futuro(self.nombre, t)
+                    m.reservas.reservar(self.nombre, self.deseo, t + 1)
+                return True
+            self.estado, self.intencion = "esperando_celda", "ceder el paso"
+            self._quieto(t)
+            return True
+        if self.modo not in (M_TAREA, M_LIBRE, M_NEGOCIA, M_TERMINADO):
+            return False
+        for e in m.orden:
+            if e is self or not m.es_emergencia(e) or manhattan(e.pos, self.pos) > 3:
+                continue
+            meta = e.objetivo
+            if meta is None or meta == e.pos:
+                continue
+            if t - self.q_paso_t.get(e.nombre, -INF) < 6:
+                continue
+            camino = astar(m.campo, e.pos, meta, m.bloqueadas | m.eventos.celdas_obstaculo) or []
+            if self.pos not in camino[:5]:
+                continue
+            self.q_paso_t[e.nombre] = t
+            from .aprendizaje import ACCIONES, estado_paso
+            ocupadas = {tr.pos for tr in m.orden if tr is not self}
+            salidas = [v for v in m.campo.vecinos[self.pos] if v not in camino[:8] and v not in ocupadas
+                       and v not in m.bloqueadas and v not in self._vedadas and v != m.campo.deposito
+                       and v not in m.eventos.celdas_obstaculo]
+            tipo_e = "remolque" if e.nombre in m.remolques else (e.herramienta or "grua")
+            modo = "trabajando" if self.modo == M_TAREA else ("libre" if self.modo in (M_LIBRE, M_NEGOCIA) else "estacionado")
+            estado = estado_paso(tipo_e, manhattan(e.pos, self.pos), len(salidas), e.bloqueado > 0, modo)
+            permitidas = [0] + ([1] if salidas else [])
+            a = ap.decidir(t, self.nombre, "paso", estado, permitidas, 0,
+                           texto=f"{self.nombre}: viene {e.nombre} con la {tipo_e} por donde está")
+            if ACCIONES["paso"][a] != "ceder":
+                return False
+            lejos = max(salidas, key=lambda v: (min(manhattan(v, x) for x in camino[:8]), v))
+            self.q_cede_celda = lejos
+            self.q_cede_hasta = t + 4
+            self.deseo = lejos
+            self.estado, self.intencion = EN_RUTA_, "ceder el paso"
+            if m.cooperativo:
+                m.reservas.liberar_futuro(self.nombre, t)
+                m.reservas.reservar(self.nombre, lejos, t + 1)
+            return True
+        return False
 
     def _empezar_mision(self, t, c):
         from .agentes import M_DEPOSITO, M_NEGOCIA, M_SERVICIO, M_TAREA, M_TERMINADO
@@ -1259,6 +1693,9 @@ class TractorM3:
 
     def _fin_servicio_m3(self, t, motivo):
         """Hook de _fin_servicio. True si ya dejó el modo del tractor listo."""
+        if motivo == "cambio":
+            self.cambio_pedido = None
+            self._latido(t, forzado=True)   # el coordinador ve el implemento nuevo
         if self.mision is None:
             if self.volver_terminado:
                 from .agentes import M_TERMINADO
@@ -1299,8 +1736,48 @@ class TractorM3:
             self._paso_apagar(t)
         elif tipo == "remolcar":
             self._paso_remolcar(t)
+        elif tipo == "quitar":
+            self._paso_quitar(t)
         else:
             self._paso_revisar(t)
+
+    def _paso_quitar(self, t):
+        """Va con la grúa junto a la roca, la levanta (`pasos_quitar`) y regresa la grúa."""
+        m = self.model
+        mi = self.mision
+        celdas = [_celda(c) for c in mi.get("celdas", [])]
+        quedan = [c for c in celdas if c in m.eventos.celdas_obstaculo]
+        if not quedan:
+            m.bus.enviar(t, "inform", self.nombre, COORD, {"evento": "roca_quitada", "celdas": [list(c) for c in celdas],
+                                                           "roca": mi.get("roca")})
+            self._fin_mision(t)
+            return
+        if mi["fase"] in ("estacion", "ir"):
+            mi["fase"] = "ir"
+            if any(manhattan(self.pos, c) == 1 for c in quedan):
+                mi["fase"] = "quitando"
+                mi["k"] = m.d3["pasos_quitar"]
+                mi["dist_meta"] = 0
+                self._emergencia_quieto(t, "quitar roca", quedan[0])
+                return
+            ocupadas = {tr.pos for tr in m.orden if tr is not self}
+            junto = {v for c in quedan for v in m.campo.vecinos.get(c, [])
+                     if v not in quedan and (self._transitable(v, ocupadas) or v == self.pos)}
+            if not junto:
+                self._emergencia_quieto(t, "esperar", quedan[0])
+                return
+            meta = min(junto, key=lambda v: (manhattan(self.pos, v), v))
+            self._ir_a(t, meta, "quitar roca")
+            return
+        if mi["fase"] == "quitando":
+            mi["k"] -= 1
+            if mi["k"] <= 0:
+                quitadas = m.eventos.quitar_celdas(quedan, t)
+                m.bus.enviar(t, "inform", self.nombre, COORD, {"evento": "roca_quitada", "roca": mi.get("roca"),
+                                                               "celdas": [list(c) for c in quitadas or quedan]})
+                self._fin_mision(t)
+                return
+            self._emergencia_quieto(t, "quitar roca", quedan[0])
 
     def _ir_a(self, t, meta, intencion):
         from .agentes import ESPERANDO_CELDA, EN_RUTA
@@ -1417,7 +1894,7 @@ class TractorM3:
                 mi["fase"] = "remolcar"
                 m.remolques[self.nombre] = br.nombre
                 br.remolcado_por = self.nombre
-                mi["destino"] = m.lugar_taller(self)
+                mi["destino"] = m.lugar_taller(self, br)
             self._emergencia_quieto(t, "enganchar", br.pos)
             return
         if mi["fase"] == "remolcar":
@@ -1471,6 +1948,10 @@ class TractorM3:
     # ------------------------------------------------------------------ falla y reparación
     def iniciar_reparacion(self, t):
         from .agentes import M_FUERA
+        if self.destruido:
+            # Explotó: sus restos se quedan en el patio y ya no vuelve a trabajar
+            self.model.fallado_activo = False
+            return
         if self.modo == M_FUERA:
             self.reparando = self.model.d3["pasos_reparacion"]
 

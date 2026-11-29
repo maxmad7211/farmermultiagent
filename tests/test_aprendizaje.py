@@ -1,0 +1,227 @@
+"""Pruebas del Q-learning de M3 (siembra/aprendizaje.py) y de los eventos nuevos (rocas, eventos inyectados).
+
+Revisan que el aprendizaje no rompa nada: sin tabla, M3 hace exactamente lo mismo que con sus reglas; con acciones al
+azar se siguen cumpliendo las reglas de seguridad de la propuesta; la tabla se guarda y se lee; la recompensa de
+semi-Markov se descuenta bien; y los eventos que manda Unity se aplican.
+"""
+
+import hashlib
+import itertools
+import json
+
+import pytest
+
+from siembra.aprendizaje import (ACCIONES, Aprendiz, TablaQ, aplicar_transicion, entrenar, estado_rocas)
+from siembra.config import ErrorConfig, aplicar, cargar_config, parametros_m3
+from siembra.modelo import ModeloSiembra, simular
+
+TODO = {"falla.activa": True, "eventos.incendio.activo": True, "eventos.obstaculo_nuevo.activo": True,
+        "eventos.rocas.activo": True, "eventos.rocas.cada_pasos": 80, "coordinador.tasa_reporte_falso": 0.003,
+        "comunicacion.perdida_mensajes": 0.1}
+
+
+def cfg_m3(**cambios):
+    base = {"mecanismo": "M3", "campo.hectareas": 10, "flota.n_tractores": 3, "semilla": 0}
+    base.update({k.replace("__", "."): v for k, v in cambios.items()})
+    return aplicar(cargar_config(), base)
+
+
+def huella(r):
+    res = {k: v for k, v in r["resumen"].items() if k != "tiempo_computo_s" and not k.startswith("q_")}
+    h = hashlib.sha256(json.dumps(res, sort_keys=True, default=str).encode())
+    h.update(r["pasos"].to_csv(index=False).encode())
+    return h.hexdigest()
+
+
+# ------------------------------------------------------------------ configuración
+def test_pipas_automaticas_segun_el_campo():
+    assert parametros_m3(aplicar(cargar_config(), {"campo.hectareas": 20}))["coordinador"]["n_pipas"] == 1
+    assert parametros_m3(aplicar(cargar_config(), {"campo.hectareas": 80}))["coordinador"]["n_pipas"] == 3
+    assert parametros_m3(aplicar(cargar_config(), {"coordinador.n_pipas": 2}))["coordinador"]["n_pipas"] == 2
+
+
+@pytest.mark.parametrize("cambios", [{"aprendizaje.modo": "jugar"}, {"aprendizaje.epsilon": 2},
+                                     {"aprendizaje.activo": "si"}, {"eventos.rocas.cada_pasos": 0},
+                                     {"coordinador.n_pipas": 0}])
+def test_validacion_aprendizaje_y_rocas(cambios):
+    with pytest.raises(ErrorConfig):
+        cargar_config(cambios=cambios)
+
+
+# ------------------------------------------------------------------ paridad con las reglas
+@pytest.mark.parametrize("cambios", [
+    {"eventos__incendio__activo": True, "flota__n_tractores": 4},
+    {**{k.replace(".", "__"): v for k, v in TODO.items()}, "semilla": 1},
+])
+def test_sin_tabla_es_igual_que_las_reglas(cambios):
+    base = cfg_m3(**cambios)
+    reglas = simular(base, detalle=True)
+    con_q = simular(aplicar(base, {"aprendizaje.activo": True}), detalle=True, tabla_q=TablaQ())
+    assert con_q["resumen"]["q_decisiones"] > 0
+    assert con_q["resumen"]["q_aprendidas"] == 0
+    assert huella(reglas) == huella(con_q)
+
+
+# ------------------------------------------------------------------ seguridad con acciones al azar
+@pytest.mark.parametrize("ha,n,semilla", [(5, 2, 0), (10, 3, 1), (10, 4, 2), (20, 2, 0)])
+def test_acciones_al_azar_respetan_las_reglas(ha, n, semilla):
+    cfg = aplicar(cargar_config(), {**TODO, "mecanismo": "M3", "campo.hectareas": ha, "flota.n_tractores": n,
+                                    "semilla": semilla, "aprendizaje.activo": True, "aprendizaje.modo": "explorar",
+                                    "aprendizaje.epsilon": 1.0})
+    res = simular(cfg, tabla_q=TablaQ(), devolver_aprendiz=True)
+    r = res["resumen"]
+    assert r["colisiones"] == 0 and r["intercambios"] == 0
+    assert r["entradas_prohibidas"] == 0 and r["entradas_fuego"] == 0
+    assert r["reales_descartados"] == 0 and r["reasignadas_ya_hechas"] == 0
+    assert not r["estancado"]
+    assert r["q_exploradas"] == r["q_decisiones"] > 0
+    assert res["_aprendiz"].transiciones
+
+
+# ------------------------------------------------------------------ tabla y actualización
+def test_tabla_guardar_y_cargar(tmp_path):
+    t = TablaQ()
+    t.actualizar("hilera", "h|fuego|1|f1|t0|d1|e0", 1, -2.0)
+    t.actualizar("pipas", "f|t2|c2|m0|l3|d1", 2, 5.0)
+    ruta = tmp_path / "q.json"
+    t.guardar(ruta)
+    u = TablaQ.cargar(ruta)
+    assert u.valores("pipas", "f|t2|c2|m0|l3|d1")[2] == pytest.approx(5.0)
+    assert u.visitas("hilera", "h|fuego|1|f1|t0|d1|e0") == [0, 1, 0]
+    assert TablaQ.cargar(tmp_path / "no_existe.json").q == {d: {} for d in ACCIONES}
+
+
+def test_mejor_solo_entre_permitidas_y_probadas():
+    t = TablaQ()
+    s = "p|pipa|d0|s1|b1|trabajando"
+    assert t.mejor("paso", s, [0, 1]) is None
+    t.actualizar("paso", s, 1, 3.0)
+    t.actualizar("paso", s, 0, 1.0)
+    assert t.mejor("paso", s, [0, 1]) == 1
+    assert t.mejor("paso", s, [0]) == 0
+
+
+def test_recompensa_semi_markov_descontada():
+    t = TablaQ()
+    ap = Aprendiz(t, modo="explorar", epsilon=0.0, gamma=0.5)
+    ap.decidir(0, "T1", "hilera", "s0", [0, 1, 2], regla=0)
+    ap.recompensa("T1", 1.0)
+    ap.recompensa("T1", 1.0)
+    ap.decidir(2, "T1", "hilera", "s1", [0, 2], regla=2)
+    ap.fin_episodio()
+    (d1, s1, a1, R1, desc1, s2, perm2, term1), (_d2, _s, a2, R2, _desc2, _s3, _p, term2) = ap.transiciones
+    assert (s1, a1, s2, perm2, term1) == ("s0", 0, "s1", [0, 2], False)
+    assert R1 == pytest.approx(1.0 + 0.5) and desc1 == pytest.approx(0.25)
+    assert (a2, R2, term2) == (2, 0.0, True)
+    aplicar_transicion(t, ap.transiciones[0])
+    assert t.valores("hilera", "s0")[0] == pytest.approx(1.5)
+
+
+def test_aprender_en_linea_actualiza_la_tabla():
+    t = TablaQ()
+    ap = Aprendiz(t, modo="aprender", epsilon=0.0)
+    ap.decidir(0, "coord", "pipas", "f|x", [1, 2], regla=1)
+    ap.recompensa("coord", -10.0, clave="pipas")
+    ap.terminar("coord", "pipas")
+    assert t.valores("pipas", "f|x")[1] == pytest.approx(-10.0)
+
+
+# ------------------------------------------------------------------ rocas y misión de quitar
+def test_rocas_salen_y_la_grua_las_quita_si_lo_aprendio():
+    # Tabla que "aprendió" a quitar siempre las rocas
+    t = TablaQ()
+    for tam, p, d, l, g in itertools.product((1, 3, 6), (0, 2, 5, 9), (10, 40, 80), (0, 1, 2), (0, 1)):
+        s = estado_rocas(tam, p, d, l, g)
+        t.q["rocas"][s] = [0.0, 10.0]
+        t.n["rocas"][s] = [1, 1]
+    cfg = cfg_m3(eventos__rocas__activo=True, eventos__rocas__cada_pasos=60, aprendizaje__activo=True,
+                 flota__n_tractores=3, semilla=2)
+    res = simular(cfg, tabla_q=t)
+    r = res["resumen"]
+    assert r["rocas_total"] > 0
+    assert r["rocas_quitadas"] > 0 and r["celdas_rocas_quitadas"] > 0
+    assert not r["estancado"] and r["colisiones"] == 0
+    reg = res["registro"]
+    assert (reg["evento"] == "quitar").any()
+
+
+# ------------------------------------------------------------------ eventos inyectados (Unity)
+class _ConEventos(ModeloSiembra):
+    plan = {}
+
+    def step(self):
+        for ev in self.plan.get(self.t, []):
+            self.eventos.inyectar(ev)
+        super().step()
+
+
+def test_eventos_inyectados_se_aplican():
+    cfg = cfg_m3(flota__n_tractores=4, semilla=4, campo__hectareas=20)
+    m = _ConEventos({"cfg": cfg, "detalle": False, "seed": 4})
+    m.en_vivo = True
+    m.plan = {100: [{"tipo": "explosion", "tractor": "T1"}], 200: [{"tipo": "roca", "x": 6, "y": 10, "ancho": 2}],
+              300: [{"tipo": "avioneta", "x": 25, "y": 25}], 400: [{"tipo": "incendio", "x": 16, "y": 20}],
+              1500: [{"tipo": "falla", "tractor": "T3"}]}
+    m.run(steps=20000, display=False)
+    aplicados = {e["tipo"]: e for e in m.eventos.inyectados}
+    assert set(aplicados) == {"incendio", "roca", "avioneta", "falla", "explosion"}
+    assert all(e["aplicado"] for e in aplicados.values())
+    assert aplicados["falla"]["tractor"] == "T3"
+    destruido = m.tractor(aplicados["explosion"]["tractor"])
+    assert destruido.nombre == "T1" and destruido.destruido and m.coordinador.bajas == {"T1"}
+    # los restos quedan en la orilla del patio, lejos de la estación
+    assert destruido.pos[1] == 0 and abs(destruido.pos[0] - m.campo.deposito[0]) >= 10
+    assert any(r["origen"] == "avioneta" for r in m.eventos.rocas)
+    # los restos de la avioneta siempre se quitan con la grúa
+    avioneta = next(r for r in m.eventos.rocas if r["origen"] == "avioneta")
+    assert set(avioneta["celdas"]) <= m.eventos.quitadas
+    assert m.resumen["eventos_inyectados"] == 5
+    assert m.resumen["colisiones"] == 0 and not m.resumen["estancado"]
+
+
+def test_falla_externa_no_se_aplica_si_ya_hay_otra():
+    cfg = cfg_m3(flota__n_tractores=4, semilla=5)
+    m = _ConEventos({"cfg": cfg, "detalle": False, "seed": 5})
+    m.en_vivo = True
+    m.plan = {100: [{"tipo": "falla", "tractor": "T1"}], 101: [{"tipo": "falla", "tractor": "T2"}],
+              102: [{"tipo": "falla", "tractor": "T9"}]}
+    m.run(steps=20000, display=False)
+    fallas = [e for e in m.eventos.inyectados if e["tipo"] == "falla"]
+    assert [e["aplicado"] for e in fallas] == [True, False, False]
+    assert fallas[0]["motivo"] == "" and "sigue descompuesto" in fallas[1]["motivo"]
+    assert fallas[2]["motivo"]
+
+
+# ------------------------------------------------------------------ entrenamiento corto
+def test_entrenamiento_corto_llena_la_tabla(tmp_path):
+    tabla, filas = entrenar(episodios=4, nucleos=2, semilla=1, salida=tmp_path / "q.json", verbose=False,
+                            curva=tmp_path / "curva.csv")
+    assert (tmp_path / "q.json").exists() and (tmp_path / "curva.csv").exists()
+    assert len(filas) == 4
+    assert sum(len(v) for v in tabla.q.values()) > 0
+    assert TablaQ.cargar(tmp_path / "q.json").meta["episodios"] == 4
+
+
+def test_aprender_jugando_guarda_y_sigue(tmp_path):
+    base = tmp_path / "base.json"
+    TablaQ().guardar(base)
+    juego = tmp_path / "juego.json"
+    for semilla in (0, 1):
+        cfg = cfg_m3(eventos__incendio__activo=True, aprendizaje__activo=True, aprendizaje__modo="aprender",
+                     aprendizaje__epsilon=0.2, aprendizaje__tabla=str(base), aprendizaje__guardar=str(juego),
+                     semilla=semilla)
+        r = simular(cfg)["resumen"]
+        assert r["q_decisiones"] > 0 and r["colisiones"] == 0
+    guardada = TablaQ.cargar(juego)
+    assert guardada.meta["partidas_en_juego"] == 2
+    assert sum(len(v) for v in guardada.q.values()) > 0
+    assert TablaQ.cargar(base).q == {d: {} for d in ACCIONES}   # la tabla entrenada no se toca
+
+
+def test_solo_las_decisiones_escogidas_usan_q():
+    cfg = cfg_m3(eventos__incendio__activo=True, eventos__rocas__activo=True, aprendizaje__activo=True,
+                 aprendizaje__modo="explorar", aprendizaje__epsilon=1.0, aprendizaje__decisiones=["hilera"],
+                 flota__n_tractores=4, semilla=3)
+    res = simular(cfg, tabla_q=TablaQ(), devolver_aprendiz=True)
+    ap = res["_aprendiz"]
+    assert ap.decisiones and {d["decision"] for d in ap.decisiones} == {"hilera"}

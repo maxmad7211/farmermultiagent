@@ -80,16 +80,20 @@
     "alcance_pipa": 3,
     "agua_celdas": 60,
     "apagado_por_paso": 3,
-    "n_pipas": 1,
+    "n_pipas": null,
+    "ha_por_pipa": 30,
     "n_gruas": 1,
     "enganche_min": 5,
     "reparacion_min": 60,
+    "quitar_min": 10,
     "paciencia_plan": 40,
     "crecimiento_fuego": 1.5,
     "peso_tiempo": 1.0,
     "peso_trabajo": 1.0,
     "peso_energia": 50.0,
-    "peso_riesgo": 30.0
+    "peso_riesgo": 30.0,
+    "cambio_implemento": true,
+    "periodo_implemento": 25
   },
   "eventos": {
     "incendio": {
@@ -103,7 +107,32 @@
       "cobertura_disparo": 0.4,
       "ancho": 2,
       "alto": 2
+    },
+    "rocas": {
+      "activo": false,
+      "cobertura_disparo": 0.05,
+      "cada_pasos": 150,
+      "max_rocas": 12,
+      "tam_max": 2
+    },
+    "azar": {
+      "activo": false,
+      "cobertura_disparo": 0.02,
+      "cada_pasos": 220,
+      "max_eventos": 0,
+      "peso_roca": 0.5,
+      "peso_incendio": 0.24,
+      "peso_avioneta": 0.1,
+      "peso_falla": 0.1,
+      "peso_explosion": 0.06
     }
+  },
+  "aprendizaje": {
+    "activo": false,
+    "modo": "usar",
+    "tabla": "config/q_m3.json",
+    "epsilon": 0.0,
+    "guardar": ""
   },
   "_fuentes": {
     "agente.cambio_implemento_min": "Supuesto: minutos para cambiar surcador por sembradora",
@@ -142,7 +171,8 @@
     "coordinador.margen_zona": "Supuesto de diseño (M3): celdas alrededor del fuego que también se prohíben",
     "coordinador.margen_zona_max": "Supuesto de diseño (M3): margen máximo si el fuego crece más rápido de lo esperado",
     "coordinador.n_gruas": "Propuesta M3: grúas guardadas en la estación",
-    "coordinador.n_pipas": "Propuesta M3: pipas de agua guardadas en la estación",
+    "coordinador.ha_por_pipa": "Supuesto de diseño (M3): con n_pipas en null hay una pipa por cada tantas hectáreas (en 80 ha una sola pipa no alcanza a contener el fuego)",
+    "coordinador.n_pipas": "Propuesta M3: pipas de agua guardadas en la estación (null = automático según ha_por_pipa)",
     "coordinador.paciencia_plan": "Supuesto de diseño (M3): pasos sin avance antes de cambiar el plan",
     "coordinador.periodo_latido": "Supuesto de diseño (M3): cada cuántos pasos un tractor reporta su estado al coordinador",
     "coordinador.periodo_revision": "Supuesto de diseño (M3): pasos entre dos revisiones del coordinador desde arriba",
@@ -153,6 +183,7 @@
     "coordinador.prob_no_detectar": "Supuesto: probabilidad de que un tractor no vea algo que sí está en su radio",
     "coordinador.radio_percepcion": "Supuesto: celdas (Manhattan) que ve un tractor a su alrededor",
     "coordinador.reparacion_min": "Supuesto: minutos para reparar en la estación un tractor remolcado",
+    "coordinador.quitar_min": "Supuesto: minutos para levantar con la grúa una roca que salió en el terreno",
     "coordinador.sectores_revision": "Supuesto de diseño (M3): franjas del campo; cada revisión cubre una, en rotación",
     "coordinador.tasa_reporte_falso": "Supuesto: probabilidad por tractor y paso de reportar algo que no existe (0 en el caso base)",
     "coordinador.vigencia_vista": "Supuesto de diseño (M3): pasos durante los que una vista del coordinador cuenta como reciente",
@@ -177,11 +208,32 @@
     "eventos.obstaculo_nuevo.alto": "Supuesto: alto del obstáculo nuevo en celdas",
     "eventos.obstaculo_nuevo.ancho": "Supuesto: ancho del obstáculo nuevo en celdas",
     "eventos.obstaculo_nuevo.cobertura_disparo": "Supuesto: el obstáculo aparece cuando esta fracción del campo ya está sembrada",
+    "eventos.rocas.activo": "Escenario M3: van saliendo rocas en el terreno durante la corrida",
+    "eventos.rocas.cada_pasos": "Supuesto: pasos promedio entre una roca y la siguiente",
+    "eventos.rocas.cobertura_disparo": "Supuesto: las rocas empiezan a salir cuando esta fracción del campo ya está sembrada",
+    "eventos.rocas.max_rocas": "Supuesto: rocas máximas por corrida",
+    "eventos.rocas.tam_max": "Supuesto: lado máximo de una roca en celdas (de 1x1 a tam_max x tam_max)",
+    "aprendizaje.activo": "M3 con Q-learning (siembra/aprendizaje.py); false = M3 solo con sus reglas",
+    "aprendizaje.guardar": "Q-learning en línea: archivo donde se guarda (y de donde se sigue) lo que aprende jugando; vacío = no se guarda",
+    "aprendizaje.epsilon": "Q-learning: probabilidad de explorar una acción al azar (0 al usar la tabla ya entrenada)",
+    "aprendizaje.modo": "Q-learning: usar (la tabla entrenada), explorar (para entrenar) o aprender (actualiza en línea)",
+    "aprendizaje.tabla": "Q-learning: archivo con la tabla Q entrenada (python -m siembra.aprendizaje entrenar)",
     "falla.activa": "Escenario adverso de la propuesta: falla de un tractor a la mitad de la siembra",
     "falla.cobertura_disparo": "Propuesta: la falla ocurre a la mitad de la siembra (50 % del campo sembrado)",
     "flota.n_surcadores": "Supuesto: null = max(1, N // 2) surcan y el resto siembra (la propuesta no define el reparto)",
     "flota.n_tractores": "Entrada del experimento: tamaño de la flota (barrido 1 a 4)",
     "simulacion.max_estancado_pasos": "Control de la simulación: termina si pasan estos pasos sin surcar ni sembrar ninguna celda",
-    "simulacion.max_pasos_factor": "Control de la simulación: límite de pasos = factor x celdas del campo + 5000"
+    "simulacion.max_pasos_factor": "Control de la simulación: límite de pasos = factor x celdas del campo + 5000",
+    "coordinador.cambio_implemento": "Supuesto de diseño: si explotan todos los tractores de una labor, uno de la otra cambia de implemento en la estación (tarda agente.cambio_implemento_min)",
+    "coordinador.periodo_implemento": "Supuesto de diseño: pasos entre revisiones del coordinador de si falta alguna labor",
+    "eventos.azar.activo": "Juego: eventos al azar mientras nadie esté conectado mandándolos (apagado en los experimentos)",
+    "eventos.azar.cada_pasos": "Supuesto: un evento cada 220 pasos en promedio (unos 20 s de juego a 10 pasos por segundo)",
+    "eventos.azar.cobertura_disparo": "Supuesto: empiezan cuando ya se sembró el 2 % del campo",
+    "eventos.azar.max_eventos": "Supuesto: 0 = sin límite de eventos al azar por corrida",
+    "eventos.azar.peso_roca": "Pedido del usuario: lo más común son rocas que no dejan trabajar una celda",
+    "eventos.azar.peso_incendio": "Pedido del usuario: el incendio es menos probable que las rocas",
+    "eventos.azar.peso_avioneta": "Pedido del usuario: la avioneta es aún menos probable",
+    "eventos.azar.peso_falla": "Pedido del usuario: las fallas de los tractores, tan poco probables como la avioneta",
+    "eventos.azar.peso_explosion": "Supuesto: la falla en que el tractor explota (no se repara) es la más rara"
   }
 }

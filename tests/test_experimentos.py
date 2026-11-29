@@ -48,7 +48,7 @@ def test_numero_de_tareas_modo_rapido():
 
 def test_numero_de_tareas_modo_completo_y_semillas():
     cfg = cargar_config()
-    assert len(experimentos.armar_tareas("barrido", "completo", cfg_base=cfg)) == 1200
+    assert len(experimentos.armar_tareas("barrido", "completo", cfg_base=cfg)) == 7 * 4 * 3 * 20
     assert len(experimentos.armar_tareas("escenarios", "completo", cfg_base=cfg)) == 9 * 3 * 20
     assert len(experimentos.armar_tareas("sens", "completo", cfg_base=cfg)) == 29 * 10
     assert len(experimentos.armar_tareas("escenarios", "rapido", semillas=3, cfg_base=cfg)) == 9 * 3 * 3

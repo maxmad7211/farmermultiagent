@@ -26,6 +26,7 @@ PAGINA = Path(__file__).with_name("interfaz.html")
 PUERTO = 8421
 HA_MAXIMA = 1000          # tope de la consulta (el modelo solo se entrenó hasta 160 ha)
 BYTES_MAXIMOS = 10_000    # tamaño máximo de una petición
+DESCARTE_MAXIMO = 1 << 20  # cuerpo que se lee y se tira antes de contestar un error (más grande: se cierra)
 
 # Parámetros del costo que se pueden cambiar en la página: (etiqueta, unidad, mínimo, máximo).
 # Solo entran en la fórmula de costo (metricas.agregar_costos), así que no requieren simular.
@@ -144,6 +145,25 @@ def crear_servidor(sust, host="127.0.0.1", puerto=PUERTO, intentos=10):
     class Manejador(BaseHTTPRequestHandler):
         timeout = 10   # una conexión que no termina de mandar su petición no retiene el hilo
 
+        def _descartar_cuerpo(self):
+            """Lee (y tira) el cuerpo antes de contestar un error. En Windows, cerrar el socket con datos
+            sin leer manda un RST y el cliente pierde la respuesta (ConnectionAbortedError 10053)."""
+            try:
+                largo = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                largo = 0
+            restante = min(max(largo, 0), DESCARTE_MAXIMO)
+            try:
+                while restante > 0:
+                    trozo = self.rfile.read(min(restante, 65536))
+                    if not trozo:
+                        break
+                    restante -= len(trozo)
+            except OSError:
+                pass
+            if largo > DESCARTE_MAXIMO:
+                self.close_connection = True   # no se lee un cuerpo enorme; solo se cierra
+
         def _host_valido(self):
             # Solo peticiones dirigidas a esta computadora (evita que un sitio ajeno use la API
             # cambiando a qué IP apunta su dominio)
@@ -180,20 +200,23 @@ def crear_servidor(sust, host="127.0.0.1", puerto=PUERTO, intentos=10):
                 self._json(404, {"error": "no existe"})
 
         def do_POST(self):
-            if not self._host_valido():
-                return
-            if self.path.split("?", 1)[0] != "/api/predecir":
-                self._json(404, {"error": "no existe"})
-                return
-            if not (self.headers.get("Content-Type") or "").lower().startswith("application/json"):
-                self._json(415, {"error": "la petición debe ser application/json"})
-                return
+            error = None
+            host = (self.headers.get("Host") or "").rsplit(":", 1)[0].strip("[]").lower()
+            if host not in ("127.0.0.1", "localhost", "::1"):
+                error = (403, "solo se aceptan peticiones a 127.0.0.1 o localhost")
+            elif self.path.split("?", 1)[0] != "/api/predecir":
+                error = (404, "no existe")
+            elif not (self.headers.get("Content-Type") or "").lower().startswith("application/json"):
+                error = (415, "la petición debe ser application/json")
             try:
                 largo = int(self.headers.get("Content-Length") or 0)
             except ValueError:
                 largo = -1
-            if not 0 < largo <= BYTES_MAXIMOS:
-                self._json(400, {"error": "petición vacía o demasiado grande"})
+            if error is None and not 0 < largo <= BYTES_MAXIMOS:
+                error = (400, "petición vacía o demasiado grande")
+            if error is not None:
+                self._descartar_cuerpo()
+                self._json(error[0], {"error": error[1]})
                 return
             try:
                 # parse_int=float: un entero gigante se vuelve inf (y se rechaza) en lugar de fallar

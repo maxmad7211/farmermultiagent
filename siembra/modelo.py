@@ -3,6 +3,7 @@
 import json
 import time
 from collections import Counter
+from pathlib import Path
 
 import agentpy as ap
 import numpy as np
@@ -11,7 +12,7 @@ import pandas as pd
 from .agentes import (CAMBIANDO, EN_FILA, EN_RUTA, ESPERANDO_CELDA, ESPERANDO_SURCO, ESTADOS_ESPERA,
                       FUERA, Gestor, M_FUERA, M_SERVICIO, M_TERMINADO, NEGOCIANDO, RECARGANDO, RUTA_DEPOSITO,
                       SEMBRADORA, SIN_TAREA, SURCADOR, TERMINADO, TRABAJANDO, Tractor)
-from .campo import LIBRE, SEMBRADA, Campo, manhattan
+from .campo import LIBRE, OBSTACULO, QUEMADA, SEMBRADA, SURCADA, Campo, manhattan
 from .comunicacion import Bus
 from .config import derivados, derivados_m3, parametros_m3, validar
 from .coordinador import EMERGENCIA, Coordinador, _bola
@@ -44,6 +45,7 @@ class ModeloSiembra(ap.Model):
         self.cooperativo = self.mec in ("M2", "M3")   # Cooperative A*, fila en blackboard, broadcast
         m3 = parametros_m3(self.cfg)
         self.p3 = m3["coordinador"]
+        self.en_vivo = bool(getattr(self, "en_vivo", False))   # servidor de Unity: acepta eventos inyectados
         self.d3 = derivados_m3(self.cfg)
         self.c = self.cfg["comunicacion"]
         a = self.cfg["agente"]
@@ -83,6 +85,7 @@ class ModeloSiembra(ap.Model):
         self.colisiones = 0
         self.intercambios = 0
         self.vetos = 0
+        self.estorbos_emergencia = 0   # M3 — pasos que un vehículo de emergencia no avanzó por otro tractor
 
         n = self.cfg["flota"]["n_tractores"]
         self.n = n
@@ -130,6 +133,23 @@ class ModeloSiembra(ap.Model):
         self.eventos = Eventos(self, m3["eventos"], reportes_falsos=self.p3["tasa_reporte_falso"] > 0)
         self.coordinador = Coordinador(self, self.p3) if self.mec == "M3" else None
         self.m3_activo = self.eventos.activo or self.coordinador is not None
+        # M3 — Q-learning (siembra/aprendizaje.py): decide con la tabla aprendida; sin tabla, con las reglas
+        self.aprendiz = None
+        cfg_q = m3["aprendizaje"]
+        self._q_guardar = None
+        if self.coordinador is not None and cfg_q["activo"]:
+            from .aprendizaje import RAIZ, Aprendiz, tabla_de_disco, tabla_en_juego
+            absoluta = lambda r: Path(r) if Path(r).is_absolute() else RAIZ / r
+            tabla = getattr(self, "_tabla_q", None)
+            if tabla is None and cfg_q["modo"] == "aprender" and cfg_q["guardar"]:
+                # Sigue aprendiendo jugando: parte de lo último que guardó (o de la tabla entrenada)
+                self._q_guardar = absoluta(cfg_q["guardar"])
+                tabla = tabla_en_juego(self._q_guardar, absoluta(cfg_q["tabla"]))
+            elif tabla is None:
+                tabla = tabla_de_disco(absoluta(cfg_q["tabla"]))
+            self.aprendiz = Aprendiz(tabla, cfg_q["modo"], cfg_q["epsilon"], semilla=int(self.cfg["semilla"]),
+                                     decisiones=cfg_q["decisiones"])
+        self._q_quemadas = 0
         self.filas_pasos = []
         self.filas_serie = []
         self.prev_pos = [tr.pos for tr in self.orden]
@@ -157,18 +177,33 @@ class ModeloSiembra(ap.Model):
             inicio = tuple(inicio)
             d = d or 1
             col = [c for c in col if (c[1] >= inicio[1] if d == 1 else c[1] <= inicio[1])]
+        # Se cuentan las celdas ya hechas al principio del tramo anunciado: anunciar la hilera desde una celda
+        # que ya se trabajó es repetir trabajo (M2 cuando el último dato del tractor es viejo). Las hechas que
+        # quedan más adelante, después de una pendiente, no: la tarea siempre llega hasta el final de la
+        # columna y el tractor solo pasa por encima (pasa con los huecos que deja una roca quitada o una
+        # celda que se rodeó). Una celda quemada o bajo una roca no es trabajo hecho: se perdió.
+        orden = col if (d or 1) == 1 else list(reversed(col))
         hechas = 0
-        for c in col:
+        for c in orden:
             e = self.campo.estado(c)
-            if (e != LIBRE and e != SEMBRADA and tipo == "surcar") or e == SEMBRADA:
+            if (tipo == "surcar" and e in (SURCADA, SEMBRADA)) or e == SEMBRADA:
                 hechas += 1
+            elif e not in (QUEMADA, OBSTACULO):
+                break
         self.reasig_celdas += len(col)
         self.reasig_hechas += hechas
 
-    def lugar_taller(self, quien):
-        """Celda libre del patio, lejos de la entrada de la estación, donde se deja a un tractor remolcado."""
+    def lugar_taller(self, quien, remolcado=None):
+        """Celda libre del patio, lejos de la entrada de la estación, donde se deja a un tractor remolcado.
+        Los restos de un tractor que explotó van a la orilla más lejana del patio: se quedan para siempre."""
         dx = self.campo.deposito[0]
         ocupadas = {tr.pos for tr in self.orden}
+        if remolcado is not None and getattr(remolcado, "destruido", False):
+            estacionamientos = {tr.estacionamiento for tr in self.orden}
+            orillas = [(x, 0) for x in range(self.campo.ancho) if abs(x - dx) >= 3 and (x, 0) not in ocupadas
+                       and (x, 0) not in self.bloqueadas and (x, 0) not in estacionamientos]
+            if orillas:
+                return max(orillas, key=lambda c: (abs(c[0] - dx), -manhattan(quien.pos, c), c))
         # Cerca de la estación y lejos de los estacionamientos (que están en las orillas del patio),
         # para no encerrar a nadie en una esquina mientras dura la reparación
         estacionamientos = {tr.estacionamiento for tr in self.orden}
@@ -184,6 +219,113 @@ class ModeloSiembra(ap.Model):
             if tr.pos == c:
                 return tr
         return None
+
+    def es_emergencia(self, tr):
+        """M3 — el tractor va en una misión con herramienta (pipa o grúa) o lleva a otro remolcado."""
+        mi = getattr(tr, "mision", None)
+        return (mi is not None and mi.get("tipo") in ("apagar", "remolcar", "quitar")) or tr.nombre in self.remolques
+
+    # ------------------------------------------------------------------ eventos desde fuera (Unity)
+    def falla_externa(self, nombre, t, destruido=False, quien="lo provocó el usuario"):
+        """Descompone (o destruye) un tractor de la simulación por un evento externo. Devuelve su nombre o
+        None si no se puede; el motivo queda en `self.motivo_falla_externa`."""
+        self.motivo_falla_externa = ""
+        if self.fallado_activo:
+            self.motivo_falla_externa = (f"{self.tractor_fallado} sigue descompuesto (hasta que lo remolquen y "
+                                         "lo reparen no se descompone otro)")
+            return None
+        trabajando = [tr for tr in self.orden if tr.modo != M_FUERA and not getattr(tr, "destruido", False)]
+        if len(trabajando) <= 1:
+            self.motivo_falla_externa = ("es el último tractor que queda trabajando (no habría quién lo remolque "
+                                         "ni quién termine el campo)")
+            return None
+        dep = self.campo.deposito
+        # No junto a la estación (taparía la entrada a todos) ni en una misión o en la fila
+        candidatos = [tr for tr in self.orden if tr.modo not in (M_FUERA, M_SERVICIO) and manhattan(tr.pos, dep) > 3
+                      and getattr(tr, "mision", None) is None and tr.nombre not in self.remolques
+                      and tr.nombre not in self.fila and tr.pos[1] >= 2]
+        if nombre:
+            # El usuario escogió ese tractor: si no se puede, no se escoge otro; Unity avisa el motivo
+            elegido = next((tr for tr in candidatos if tr.nombre == nombre), None)
+            if elegido is None:
+                tr = self.tractor(nombre)
+                if tr is None:
+                    self.motivo_falla_externa = f"no hay un tractor {nombre}"
+                elif tr.modo == M_FUERA:
+                    self.motivo_falla_externa = f"{nombre} ya está fuera de servicio"
+                elif getattr(tr, "mision", None) is not None or tr.nombre in self.remolques:
+                    self.motivo_falla_externa = f"{nombre} va en una misión de emergencia"
+                else:
+                    self.motivo_falla_externa = f"{nombre} está en la estación o junto a ella"
+                return None
+        elif not candidatos:
+            self.motivo_falla_externa = "ningún tractor se puede descomponer ahora (en la estación o en misiones)"
+            return None
+        else:
+            con_tarea = [tr for tr in candidatos if tr.tarea is not None] or candidatos
+            elegido = con_tarea[t % len(con_tarea)]
+        elegido.destruido = bool(destruido)
+        elegido.fallar(t)
+        self.fallado_activo = True
+        texto = "explota" if destruido else "se descompone"
+        self.anotar_verdad(t, "falla", f"{elegido.nombre} {texto} en {list(elegido.pos)} ({quien})")
+        self.bloqueadas_nombres.add(elegido.nombre)
+        self.falla_hecha = True
+        self.t_falla = t
+        self.tractor_fallado = elegido.nombre
+        return elegido.nombre
+
+    # ------------------------------------------------------------------ Q-learning
+    def _guardar_q(self):
+        try:
+            self.aprendiz.tabla.guardar(self._q_guardar)
+        except OSError as e:   # no se pudo escribir (carpeta de solo lectura): se sigue sin guardar
+            print(f"aviso: no se guardó lo aprendido en {self._q_guardar}: {e}")
+
+    def _medir_estorbos(self, t):
+        """M3 — un vehículo de emergencia en camino no avanzó este paso y otro tractor está parado en su camino
+        directo (las 4 celdas siguientes): ese tractor le estorba. Se mide con y sin Q-learning."""
+        from .planificador import astar
+        for e in self.orden:
+            if not self.es_emergencia(e) or e.movio or e.estado not in (EN_RUTA, ESPERANDO_CELDA):
+                continue
+            meta = e.objetivo
+            if meta is None or meta == e.pos:
+                continue
+            camino = astar(self.campo, e.pos, meta, self.bloqueadas | self.eventos.celdas_obstaculo | e._vedadas)
+            for c in (camino or [])[:4]:
+                otro = self.ocupante(c)
+                if otro is not None and otro is not e and otro.modo != M_FUERA and not self.es_emergencia(otro):
+                    self.estorbos_emergencia += 1
+                    otro.q_estorbo += 1
+                    break
+
+    def _recompensas(self, t):
+        """M3 — recompensa de este paso para las decisiones abiertas de cada agente (siembra/aprendizaje.py)."""
+        from .aprendizaje import R_ESTORBO_EMERGENCIA, R_PASO, R_QUEMADA, R_TRACTOR_EMERGENCIA
+        ap = self.aprendiz
+        total, vivos = 0, 0
+        for tr in self.orden:
+            trabajadas = tr.celdas_trabajadas - tr.q_trabajadas
+            tr.q_trabajadas = tr.celdas_trabajadas
+            r = trabajadas + R_PASO + R_ESTORBO_EMERGENCIA * tr.q_estorbo
+            tr.q_estorbo = 0
+            ap.recompensa(tr.nombre, r)
+            if not getattr(tr, "destruido", False):
+                total += trabajadas
+                vivos += 1
+        # Cambio de implemento: lo que trabaja toda la flota (cada paso cuesta un poco por tractor)
+        for falta in ("surcador", "sembradora"):
+            ap.recompensa("coord", total + R_PASO * vivos, clave=f"implemento:{falta}")
+        co = self.coordinador
+        quemadas = len(self.eventos.quemadas)
+        nuevas = quemadas - self._q_quemadas
+        self._q_quemadas = quemadas
+        en_fuego = sum(1 for mi in co.misiones.values() if mi["tipo"] == "apagar")
+        ap.recompensa("coord", R_QUEMADA * nuevas + R_TRACTOR_EMERGENCIA * en_fuego, clave="pipas")
+        for mi in co.misiones.values():
+            if mi["tipo"] == "quitar" and mi.get("datos", {}).get("roca"):
+                ap.recompensa("coord", R_TRACTOR_EMERGENCIA, clave=f"rocas:{mi['datos']['roca']}")
 
     # ------------------------------------------------------------------ paso
     def step(self):
@@ -213,6 +355,12 @@ class ModeloSiembra(ap.Model):
         self._resolver()
         for tr in self.orden:
             tr.actuar(t)
+        if self.coordinador is not None:
+            self._medir_estorbos(t)
+        if self.aprendiz is not None:
+            self._recompensas(t)
+            if self._q_guardar is not None and t % 500 == 0:
+                self._guardar_q()   # en el juego: no se pierde lo aprendido si cierran a media partida
         self._verificar_seguridad()
         self._registrar(t)
         if self._terminar(t):
@@ -233,6 +381,7 @@ class ModeloSiembra(ap.Model):
                     or c not in self.campo.vecinos[tr.pos] or tr.diesel <= 0 or c in obst or c in fuego):
                 tr.vetado = True
                 self.vetos += 1
+
                 if c in obst:
                     # Topó con un obstáculo que no conocía — ahora sí lo sabe
                     self.toques_obstaculo += 1
@@ -328,7 +477,8 @@ class ModeloSiembra(ap.Model):
     def _coordinador_pendiente(self):
         """M3: el coordinador todavía tiene a quién remolcar y con quién hacerlo (no se termina aún)."""
         co = self.coordinador
-        if co is None or not (co.fallados or co.misiones or co.pendientes or self.fallado_activo):
+        if co is None or not ((co.fallados - co.bajas) or co.misiones or co.pendientes or self.fallado_activo
+                              or co.falta_labor or co.cambios_pedidos):
             return False
         return any(tr.modo != M_FUERA for tr in self.orden)
 
@@ -369,6 +519,12 @@ class ModeloSiembra(ap.Model):
             ))
 
     def end(self):
+        if self.aprendiz is not None:
+            self.aprendiz.fin_episodio()
+            if self._q_guardar is not None:
+                t = self.aprendiz.tabla
+                t.meta["partidas_en_juego"] = int(t.meta.get("partidas_en_juego", 0)) + 1
+                self._guardar_q()
         self.resumen = resumir(self)
         for k in ("costo_ha", "T_h", "cobertura", "colisiones"):
             if k in self.resumen:
@@ -484,6 +640,8 @@ def resumir(m):
         r[f"q{i:02d}" if i < 100 else "q100"] = float(v)
     if m.m3_activo or cfg["falla"]["activa"]:
         r.update(resumir_m3(m, g(EMERGENCIA)))
+    if getattr(m, "aprendiz", None) is not None:
+        r.update(m.aprendiz.resumen())
     try:
         from .metricas import costos
     except ImportError:  # el módulo de métricas se integra aparte
@@ -525,6 +683,14 @@ def resumir_m3(m, emergencia_h):
         "toques_obstaculo": m.toques_obstaculo,
         "frenadas_fuego": m.frenadas_fuego,
         "emergencia_h": emergencia_h,
+        "rocas_total": len(ev.rocas),
+        "celdas_rocas": sum(len(r_["celdas"]) for r_ in ev.rocas),
+        "rocas_quitadas": len({r_["id"] for r_ in ev.rocas if set(r_["celdas"]) & ev.quitadas}),
+        "celdas_rocas_quitadas": len(ev.quitadas),
+        "estorbos_emergencia": m.estorbos_emergencia,
+        "eventos_inyectados": sum(1 for e in ev.inyectados if e.get("aplicado")),
+        "eventos_azar": ev.n_azar,
+        "cambios_implemento": m.coordinador.n_cambios_implemento if m.coordinador is not None else 0,
     }
     vacio = {"reportes_total": 0, "reportes_reales": 0, "reportes_falsos": 0, "falsos_descartados": 0,
              "falsos_confirmados": 0, "reales_descartados": 0, "reportes_verificados": 0,
@@ -537,8 +703,39 @@ def _df_registro(m):
     filas = list(m.registro_mundo)
     if m.coordinador is not None:
         filas += m.coordinador.registro
+    if getattr(m, "aprendiz", None) is not None:
+        filas += registro_aprendizaje(m.aprendiz)
     filas.sort(key=lambda f: (f["t"], 0 if f["fuente"] == "mundo" else 1))
     return pd.DataFrame(filas, columns=COLUMNAS_REGISTRO)
+
+
+def registro_aprendizaje(aprendiz):
+    """Decisiones del Q-learning para el registro: solo cuando un agente cambia de acción (esperar varios pasos
+    seguidos cuenta una vez)."""
+    filas, ultima = [], {}
+    for d in aprendiz.decisiones:
+        clave = (d["agente"], d["decision"])
+        previa = ultima.get(clave)
+        ultima[clave] = (d["accion"], d["t"])
+        if previa is not None and previa[0] == d["accion"] and d["t"] - previa[1] <= 1:
+            continue   # sigue con lo mismo (por ejemplo, esperando varios pasos seguidos)
+        filas.append({"t": d["t"], "fuente": "aprendizaje", "tipo": d["decision"], "evento": d["accion"],
+                      "tractor": "" if d["agente"] == "coord" else d["agente"],
+                      "texto": d.get("texto") or f"{d['agente']} decide {d['accion']}",
+                      "motivo": texto_motivo_q(d)})
+    return filas
+
+
+def texto_motivo_q(d):
+    """Por qué escogió esa acción: lo que aprendió (sus valores Q), la regla o una exploración."""
+    from .aprendizaje import ACCIONES
+    if d["origen"] == "explora":
+        return "explora una acción al azar (entrenamiento)"
+    if d["origen"] == "regla" or not d.get("q"):
+        return f"no conoce esta situación; usa la regla del M3 ({d['regla']})"
+    nombres = ACCIONES[d["decision"]]
+    partes = [f"{nombres[i]} {d['q'][i]:.1f}" for i in range(len(nombres)) if nombres[i] in d["permitidas"]]
+    return "aprendió (valor Q: " + ", ".join(partes) + ")"
 
 
 def _df_mensajes(log):
@@ -556,13 +753,18 @@ def _df_mensajes(log):
     return pd.DataFrame(filas, columns=COLUMNAS_MENSAJES)
 
 
-def simular(cfg, detalle=False):
-    """Corre una simulación completa y devuelve el dict del contrato de datos."""
+def simular(cfg, detalle=False, tabla_q=None, devolver_aprendiz=False):
+    """Corre una simulación completa y devuelve el dict del contrato de datos.
+
+    M3 con `aprendizaje.activo`: `tabla_q` reemplaza la tabla del archivo (para entrenar) y con
+    `devolver_aprendiz` el resultado trae el aprendiz en "_aprendiz" (sus transiciones y decisiones)."""
     validar(cfg)
     inicio = time.perf_counter()
     lado = cfg["campo"]["hectareas"] * 10000 / cfg["campo"]["celda_m"] ** 2
     max_pasos = int(cfg["simulacion"]["max_pasos_factor"] * lado) + 5000
     modelo = ModeloSiembra({"cfg": cfg, "detalle": detalle, "seed": cfg["semilla"]})
+    if tabla_q is not None:
+        modelo._tabla_q = tabla_q
     modelo.run(steps=max_pasos, display=False)
     if modelo.t >= max_pasos and not modelo.resumen["estancado"]:
         modelo.resumen["estancado"] = True
@@ -591,4 +793,6 @@ def simular(cfg, detalle=False):
         eventos["zonas"] = modelo.coordinador.historia_zona if modelo.coordinador is not None else []
         res["eventos"] = eventos
         res["registro"] = _df_registro(modelo)
+    if devolver_aprendiz:
+        res["_aprendiz"] = modelo.aprendiz
     return res

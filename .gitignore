@@ -26,3 +26,6 @@ Thumbs.db
 
 # Configuración del editor
 .vscode/
+
+# Lo que el M3 del juego sigue aprendiendo en cada partida (se regenera solo)
+config/q_m3_juego.json

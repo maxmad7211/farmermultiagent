@@ -290,6 +290,7 @@ Los costos de cada corrida se pueden recalcular con otros precios sin volver a s
 | [`docs/modelo.md`](docs/modelo.md) | El modelo como quedó implementado, regla por regla, y cada desviación respecto a la propuesta |
 | [`docs/contrato_datos.md`](docs/contrato_datos.md) | Qué produce cada módulo: API de `simular`, columnas de cada tabla, función de costo, archivos y colores |
 | [`docs/m3.md`](docs/m3.md) | M3, coordinador supervisor, casos que maneja, reglas, comparación con M2 y vista 2D |
+| [`docs/m3_qlearning.md`](docs/m3_qlearning.md) | M3 que aprende: Q-learning de tractores y coordinador, rocas, eventos desde Unity y arreglos al M3 |
 | [`docs/sustituto.md`](docs/sustituto.md) | Componente de machine learning: modelo sustituto, aprendizaje activo, evaluación y resultados |
 | [`docs/analisis_critico.md`](docs/analisis_critico.md) | Qué se puede concluir, sensibilidad, fallos, limitaciones, simulación contra realidad y mejoras |
 | [`docs/rubrica.md`](docs/rubrica.md) | Dónde se cubre cada criterio de la rúbrica |
@@ -304,3 +305,32 @@ Los costos de cada corrida se pueden recalcular con otros precios sin volver a s
 | `ErrorConfig: Configuración inválida: ...` | Un parámetro está fuera de rango; el mensaje dice cuál y por qué |
 | El modo completo tarda mucho | Usa `--nucleos` con los núcleos disponibles, o corre por partes con `--solo` |
 | Algunas corridas terminan con `estancado = True` | La corrida dejó de avanzar `simulacion.max_estancado_pasos` pasos; revisar en `resultados/corridas/` o en el análisis crítico (sección 4) |
+
+## Servidor para Unity
+
+`servidor/` es el backend HTTP que consume la visualización de Unity (Tractorgobrrr). Solo usa la biblioteca estándar y el paquete `siembra`. Cuatro agentes de escenario, `AgenteFranjas` (M0), `AgenteContractNet` (M1), `AgenteCooperativo` (M2) y `AgenteCoordinador` (M3, con Q-learning), arman la configuración de su mecanismo y corren el modelo paso a paso en un hilo; cada paso se publica en cuanto se calcula. M3 es **en vivo**: no se adelanta más de 12 pasos a lo que Unity ya pidió y acepta eventos del usuario (ver [`docs/m3_qlearning.md`](docs/m3_qlearning.md)).
+
+```bash
+python -m servidor                      # http://127.0.0.1:8765, campo de 80 ha
+python -m servidor --host 0.0.0.0 --puerto 9000 --hectareas 40
+```
+
+Al estar listo imprime `Tractorgobrrr backend escuchando en http://HOST:PUERTO`. Se detiene con Ctrl+C.
+
+| Método y ruta | Respuesta |
+|---|---|
+| `GET /api/salud` | Estado del servicio y versiones |
+| `GET /api/escenarios` | Geometría del campo y los cuatro escenarios (tecla 0, 1, 2, 3; M3 trae `"en_vivo": true`) |
+| `GET /api/agentes` | Los cuatro agentes, cuántas simulaciones lanzó cada uno y cuál calcula |
+| `POST /api/simulaciones` | Cuerpo `{"mecanismo":"M2","n_tractores":4,"semilla":0}` → `201` con el id; la escena ya está lista |
+| `GET /api/simulaciones/{id}` | Estado (`calculando`, `terminada`, `error`), `t_calculado` y el resumen al terminar |
+| `GET /api/simulaciones/{id}/escena` | Grid, depósito, tipo de cada celda, agentes y `checksum_escena` |
+| `GET /api/simulaciones/{id}/frames?desde=0&max=300` | Un frame por paso (`max` ≤ 2000): mensajes Unity con checksum, diésel, celdas que cambiaron, mensajes FIPA y serie |
+| `GET /api/simulaciones/{id}/resumen` | Resumen completo de la corrida; `409` si aún no termina |
+| `DELETE /api/simulaciones/{id}` | Detiene el cálculo y la borra |
+| `POST /api/simulaciones/{id}/eventos` | Solo M3: `{"tipo":"incendio","x":40,"y":40}` (también `roca`, `avioneta`, `falla`, `explosion`) → `202` con el paso en que se aplica |
+| `GET /api/remoto` | Liga y código del control remoto (otra persona en la misma red manda eventos desde su navegador) y cuántos están conectados |
+
+**Control remoto.** `python -m servidor` también abre `http://<ip>:8767/?c=<código>` en la red local (`--remoto-puerto 0` lo apaga): otra persona ve el campo de la partida M3 en vivo y escoge dónde sale una roca, un incendio o una avioneta, o qué tractor se descompone o explota. Mientras esté conectada, los eventos al azar del M3 se pausan. Detalle en [`docs/m3_qlearning.md`](docs/m3_qlearning.md).
+
+Las respuestas son JSON UTF-8 sin `NaN` ni `null` (números faltantes = −1, textos = ""). Los errores devuelven `{"error": "..."}` con `400` (petición inválida), `404` (ruta o simulación inexistente) o `409`. Se guardan en memoria las últimas 6 simulaciones. Los mensajes de cada frame son idénticos a los de `telemetria.exportar_unity` para la misma configuración (lo comprueba `tests/test_servidor.py`). El formato completo está en la sección 6 de `CONTRATO.md` del proyecto de Unity.

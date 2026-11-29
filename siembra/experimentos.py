@@ -53,7 +53,7 @@ MODOS = {
         "semillas_por_escenario": {"limite_1t_160ha_lluvia": 2},
     },
     "completo": {
-        "hectareas": (10, 20, 40, 80, 160),
+        "hectareas": (10, 20, 40, 80, 160, 240, 320),
         "semillas_barrido": 20,
         "semillas_escenarios": 20,
         "semillas_sens": 10,
@@ -178,11 +178,12 @@ def _texto_valor(v):
 
 
 def armar_tareas(experimento, modo="rapido", semillas=None, cfg_base=None, salida=None,
-                 simulador=SIMULADOR, ruta_config=None):
+                 simulador=SIMULADOR, ruta_config=None, hectareas=None):
     """Lista de `Tarea` de un experimento ("barrido", "escenarios", "sens" o "detalladas").
 
     `semillas` sobrescribe el número de semillas del modo (para todos los experimentos y
-    escenarios, salvo las detalladas, que siempre usan la semilla 0).
+    escenarios, salvo las detalladas, que siempre usan la semilla 0). `hectareas` sobrescribe
+    los tamaños de campo del barrido.
     """
     if modo not in MODOS:
         raise ValueError(f"modo debe ser uno de {tuple(MODOS)}, no {modo!r}")
@@ -193,7 +194,7 @@ def armar_tareas(experimento, modo="rapido", semillas=None, cfg_base=None, salid
     tareas = []
 
     if experimento == "barrido":
-        for ha in m["hectareas"]:
+        for ha in (hectareas or m["hectareas"]):
             for n in N_TRACTORES:
                 for mec in MECANISMOS:
                     for s in range(semillas or m["semillas_barrido"]):
@@ -415,8 +416,12 @@ def _escribir(df, ruta, verbose):
 
 
 def correr(experimentos=EXPERIMENTOS, modo="rapido", semillas=None, nucleos=None, salida=None,
-           simulador=SIMULADOR, ruta_config=None, verbose=True):
+           simulador=SIMULADOR, ruta_config=None, verbose=True, hectareas=None, anexar=False):
     """Corre los experimentos pedidos y escribe sus CSV en `salida` (por defecto `resultados/`).
+
+    `hectareas` limita el barrido a esos tamaños de campo. Con `anexar`, las filas nuevas del
+    barrido se suman a `barrido.csv` en lugar de reemplazarlo (las de los mismos tamaños se
+    sustituyen), para agregar campos sin volver a correr los que ya estaban.
 
     Devuelve un dict con los DataFrames escritos (`barrido`, `escenarios`, `curvas`,
     `sens_arq`, `detalladas`, según lo que se haya corrido) y `n_errores`.
@@ -436,7 +441,7 @@ def correr(experimentos=EXPERIMENTOS, modo="rapido", semillas=None, nucleos=None
 
     salidas, n_errores = {}, 0
     for exp in pedidos:
-        tareas = armar_tareas(exp, modo, semillas, cfg_base, salida, simulador, ruta_config)
+        tareas = armar_tareas(exp, modo, semillas, cfg_base, salida, simulador, ruta_config, hectareas)
         if verbose:
             print(f"\n== {exp}: {len(tareas)} corridas en {min(nucleos, len(tareas))} procesos ==", flush=True)
         resultados = ejecutar(tareas, nucleos, exp, ruta_errores, verbose)
@@ -444,7 +449,13 @@ def correr(experimentos=EXPERIMENTOS, modo="rapido", semillas=None, nucleos=None
         n_errores += len(resultados) - len(buenos)
         df = pd.DataFrame([r["fila"] for r in buenos])
         if exp == "barrido":
-            _escribir(df, salida / "barrido.csv", verbose)
+            ruta = salida / "barrido.csv"
+            if anexar and ruta.exists() and not df.empty:
+                previo = pd.read_csv(ruta)
+                previo = previo[~previo["hectareas"].isin(df["hectareas"].unique())]
+                df = pd.concat([previo, df], ignore_index=True).sort_values(
+                    ["hectareas", "n_tractores", "mecanismo", "semilla"], ignore_index=True)
+            _escribir(df, ruta, verbose)
             salidas["barrido"] = df
         elif exp == "escenarios":
             _escribir(df, salida / "escenarios.csv", verbose)
@@ -496,9 +507,13 @@ def _argumentos(argv=None):
         prog="python -m siembra.experimentos",
         description="Corre los experimentos de la propuesta y escribe los CSV en resultados/.")
     p.add_argument("--modo", choices=tuple(MODOS), default="rapido",
-                   help="rapido: 10-80 ha y 5 semillas; completo: 10-160 ha y 20 semillas (por defecto rapido)")
+                   help="rapido: 10-80 ha y 5 semillas; completo: 10-320 ha y 20 semillas (por defecto rapido)")
+    p.add_argument("--hectareas", type=float, nargs="+", default=None, metavar="HA",
+                   help="tamaños de campo del barrido (sobrescribe los del modo)")
+    p.add_argument("--anexar", action="store_true",
+                   help="suma el barrido a barrido.csv en vez de reemplazarlo (útil con --hectareas)")
     p.add_argument("--solo", nargs="+", choices=EXPERIMENTOS + EXPERIMENTOS_EXTRA, default=list(EXPERIMENTOS),
-                   metavar="EXP", help=f"experimentos a correr{' '.join(EXPERIMENTOS)} (por defecto todos); "
+                   metavar="EXP", help=f"experimentos a correr: {' '.join(EXPERIMENTOS)} (por defecto todos); "
                    "m3 compara M2 contra M3 y solo corre si se pide")
     p.add_argument("--semillas", type=int, default=None, help="número de semillas (sobrescribe el del modo)")
     p.add_argument("--nucleos", type=int, default=None, help="procesos en paralelo (por defecto núcleos - 1)")
@@ -524,8 +539,9 @@ def main(argv=None):
         print(f"No se pudo importar el simulador {args.simulador!r}: {type(e).__name__}: {e}", file=sys.stderr)
         return 2
     inicio = time.perf_counter()
+    hectareas = [int(h) if float(h).is_integer() else h for h in args.hectareas] if args.hectareas else None
     salidas = correr(args.solo, args.modo, args.semillas, args.nucleos, args.salida,
-                     args.simulador, args.config)
+                     args.simulador, args.config, hectareas=hectareas, anexar=args.anexar)
     print(f"\nListo en {_formato_tiempo(time.perf_counter() - inicio)}.", flush=True)
     return 1 if salidas["n_errores"] else 0
 

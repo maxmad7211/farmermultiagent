@@ -14,15 +14,30 @@ MECANISMOS_VALIDOS = MECANISMOS + ("M3",)  # M3 — coordinador supervisor (docs
 DEFECTO_COORDINADOR = {
     "periodo_revision": 15, "sectores_revision": 3, "vigencia_vista": 60, "periodo_latido": 5,
     "latidos_perdidos": 3, "radio_percepcion": 2, "prob_no_detectar": 0.1, "tasa_reporte_falso": 0.0,
-    "margen_zona": 1, "margen_zona_max": 2, "alcance_pipa": 3, "agua_celdas": 60, "apagado_por_paso": 3, "n_pipas": 1,
-    "n_gruas": 1, "enganche_min": 5, "reparacion_min": 60, "paciencia_plan": 40,
+    "margen_zona": 1, "margen_zona_max": 2, "alcance_pipa": 3, "agua_celdas": 60, "apagado_por_paso": 3, "n_pipas": None,
+    "ha_por_pipa": 30, "n_gruas": 1, "enganche_min": 5, "reparacion_min": 60, "quitar_min": 10, "paciencia_plan": 40,
     "crecimiento_fuego": 1.5, "peso_tiempo": 1.0, "peso_trabajo": 1.0, "peso_energia": 50.0,
     "peso_riesgo": 30.0,
+    # Si ya no queda ningún tractor de una labor (explotaron), uno de la otra cambia de implemento en la estación
+    "cambio_implemento": True, "periodo_implemento": 25,
 }
 DEFECTO_EVENTOS = {
     "incendio": {"activo": False, "cobertura_disparo": 0.3, "prob_propagacion": 0.02, "duracion_pasos": 60},
     "obstaculo_nuevo": {"activo": False, "cobertura_disparo": 0.4, "ancho": 2, "alto": 2},
+    # Rocas que van saliendo en el terreno durante la corrida (una cada `cada_pasos` en promedio)
+    "rocas": {"activo": False, "cobertura_disparo": 0.05, "cada_pasos": 150, "max_rocas": 12, "tam_max": 2},
+    # Eventos al azar (en el juego, mientras no haya nadie conectado mandándolos): uno cada `cada_pasos` en
+    # promedio, escogido con estos pesos — lo más común son rocas; menos, incendios; menos aún, avionetas y fallas
+    "azar": {"activo": False, "cobertura_disparo": 0.02, "cada_pasos": 220, "max_eventos": 0,
+             "peso_roca": 0.50, "peso_incendio": 0.24, "peso_avioneta": 0.10, "peso_falla": 0.10,
+             "peso_explosion": 0.06},
 }
+# Q-learning de M3 (siembra/aprendizaje.py). Sin tabla, o con estados que la tabla no vio, M3 usa sus reglas.
+DEFECTO_APRENDIZAJE = {"activo": False, "modo": "usar", "tabla": "config/q_m3.json", "epsilon": 0.0, "guardar": "",
+                       "decisiones": ["hilera", "paso", "pipas", "rocas"]}
+# "implemento" (cambiar de implemento cuando falta una labor) se puede prender en `decisiones`, pero por defecto usa la
+# regla: aprendida salió peor (docs/m3_qlearning.md) — con gamma 0.97 por paso solo ve ~30 pasos y cambiar cuesta al momento
+MODOS_APRENDIZAJE = ("usar", "explorar", "aprender")
 
 
 class ErrorConfig(ValueError):
@@ -98,6 +113,8 @@ TEXTO_REGLA = {
     "frac": "es una probabilidad o fracción y debe estar entre 0 y 1",
     "fracpos": "es una fracción: debe estar entre 0 y 1 y ser mayor que 0",
     "ent1": "debe ser un entero >= 1", "ent0": "debe ser un entero y no puede ser negativo",
+    "ent1_o_auto": "debe ser un entero >= 1 o null (automático)",
+    "bool": "debe ser true o false",
 }
 
 
@@ -106,6 +123,10 @@ def _es_numero(v):
 
 
 def _cumple(v, regla):
+    if regla == "bool":
+        return isinstance(v, bool)
+    if regla == "ent1_o_auto":
+        return v is None or _cumple(v, "ent1")
     if regla in ("ent1", "ent0"):
         if not (isinstance(v, int) and not isinstance(v, bool)):
             return False
@@ -187,14 +208,18 @@ REGLAS_COORDINADOR = {
     "periodo_latido": "ent1", "latidos_perdidos": "ent1", "radio_percepcion": "ent1",
     "prob_no_detectar": "frac", "tasa_reporte_falso": "frac", "margen_zona": "ent0",
     "margen_zona_max": "ent0", "alcance_pipa": "ent1", "agua_celdas": "ent1", "apagado_por_paso": "ent1",
-    "n_pipas": "ent1",
-    "n_gruas": "ent1", "enganche_min": "nneg", "reparacion_min": "nneg", "paciencia_plan": "ent1",
+    "n_pipas": "ent1_o_auto", "ha_por_pipa": "pos",
+    "n_gruas": "ent1", "enganche_min": "nneg", "reparacion_min": "nneg", "quitar_min": "nneg",
+    "paciencia_plan": "ent1",
     "crecimiento_fuego": "pos", "peso_tiempo": "nneg", "peso_trabajo": "nneg", "peso_energia": "nneg",
-    "peso_riesgo": "nneg",
+    "peso_riesgo": "nneg", "cambio_implemento": "bool", "periodo_implemento": "ent1",
 }
 REGLAS_EVENTOS = {
     "incendio": {"cobertura_disparo": "frac", "prob_propagacion": "frac", "duracion_pasos": "ent1"},
     "obstaculo_nuevo": {"cobertura_disparo": "frac", "ancho": "ent1", "alto": "ent1"},
+    "rocas": {"cobertura_disparo": "frac", "cada_pasos": "ent1", "max_rocas": "ent0", "tam_max": "ent1"},
+    "azar": {"cobertura_disparo": "frac", "cada_pasos": "ent1", "max_eventos": "ent0", "peso_roca": "nneg",
+             "peso_incendio": "nneg", "peso_avioneta": "nneg", "peso_falla": "nneg", "peso_explosion": "nneg"},
 }
 
 
@@ -232,18 +257,46 @@ def _errores_m3(cfg):
             for llave, regla in reglas.items():
                 if llave in sub and not _cumple(sub[llave], regla):
                     errores.append(f"eventos.{nombre}.{llave} {TEXTO_REGLA[regla]}, no {sub[llave]!r}")
+    ap = cfg.get("aprendizaje")
+    if ap is not None:
+        if not isinstance(ap, dict):
+            return errores + ["aprendizaje debe ser una sección (objeto JSON)"]
+        if "activo" in ap and not isinstance(ap["activo"], bool):
+            errores.append("aprendizaje.activo debe ser true o false")
+        if "modo" in ap and ap["modo"] not in MODOS_APRENDIZAJE:
+            errores.append(f"aprendizaje.modo debe ser uno de {', '.join(MODOS_APRENDIZAJE)}, no {ap['modo']!r}")
+        if "epsilon" in ap and not _cumple(ap["epsilon"], "frac"):
+            errores.append(f"aprendizaje.epsilon {TEXTO_REGLA['frac']}, no {ap['epsilon']!r}")
+        if "tabla" in ap and not isinstance(ap["tabla"], str):
+            errores.append("aprendizaje.tabla debe ser la ruta de un archivo JSON")
+        if "decisiones" in ap and not (isinstance(ap["decisiones"], list) and
+                                        set(ap["decisiones"]) <= {"hilera", "paso", "pipas", "rocas",
+                                                                  "implemento"}):
+            errores.append("aprendizaje.decisiones debe ser una lista con hilera, paso, pipas, rocas y/o implemento")
+        if "guardar" in ap and not isinstance(ap["guardar"], str):
+            errores.append("aprendizaje.guardar debe ser la ruta de un archivo JSON (o vacío)")
     return errores
 
 
 def parametros_m3(cfg):
-    """Secciones `coordinador` y `eventos` completas (los valores que falten toman el defecto)."""
+    """Secciones `coordinador` y `eventos` completas (los valores que falten toman el defecto).
+
+    `n_pipas` en null quiere decir automático: una pipa por cada `ha_por_pipa` hectáreas (al menos una).
+    Con una sola pipa, en 80 ha el fuego crece más rápido de lo que ella sola alcanza a apagar."""
     co = dict(DEFECTO_COORDINADOR)
     co.update(cfg.get("coordinador") or {})
+    if co.get("n_pipas") is None:
+        ha = (cfg.get("campo") or {}).get("hectareas")
+        hpp = co.get("ha_por_pipa")
+        ok = isinstance(ha, (int, float)) and isinstance(hpp, (int, float)) and hpp > 0 and ha > 0
+        co["n_pipas"] = max(1, math.ceil(ha / hpp - 1e-9)) if ok else 1
     ev = {}
     for nombre, defecto in DEFECTO_EVENTOS.items():
         ev[nombre] = dict(defecto)
         ev[nombre].update((cfg.get("eventos") or {}).get(nombre) or {})
-    return {"coordinador": co, "eventos": ev}
+    ap = dict(DEFECTO_APRENDIZAJE)
+    ap.update(cfg.get("aprendizaje") or {})
+    return {"coordinador": co, "eventos": ev, "aprendizaje": ap}
 
 
 def derivados_m3(cfg):
@@ -251,7 +304,8 @@ def derivados_m3(cfg):
     d = derivados(cfg)
     co = parametros_m3(cfg)["coordinador"]
     a_pasos = lambda minutos: max(1, int(round(minutos * 60 / d["paso_s"])))
-    return {"pasos_enganche": a_pasos(co["enganche_min"]), "pasos_reparacion": a_pasos(co["reparacion_min"])}
+    return {"pasos_enganche": a_pasos(co["enganche_min"]), "pasos_reparacion": a_pasos(co["reparacion_min"]),
+            "pasos_quitar": a_pasos(co["quitar_min"])}
 
 
 def derivados(cfg):

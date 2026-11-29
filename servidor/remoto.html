@@ -1,0 +1,404 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Tractorgobrrr remoto</title>
+<style>
+  :root {
+    --fondo: #14110e; --panel: #1f1a15; --panel2: #2a231c; --borde: #3a3027; --texto: #f2ebe1; --suave: #b3a796;
+    --oro: #e7b54a; --verde: #7fd36b; --rojo: #ef5a4c; --azul: #4fa8ff; --naranja: #ff9440;
+    --radio: 12px;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--fondo); color: var(--texto);
+    font: 15px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  body { padding: 12px 16px 28px; max-width: 1180px; margin: 0 auto; }
+  header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
+  h1 { font-size: 19px; margin: 0; letter-spacing: .2px; }
+  h1 span { color: var(--oro); }
+  .pill { padding: 4px 10px; border-radius: 999px; font-size: 13px; background: var(--panel2); color: var(--suave);
+    border: 1px solid var(--borde); }
+  .pill.ok { color: #0f1a0c; background: var(--verde); border-color: transparent; }
+  .pill.mal { color: #fff; background: var(--rojo); border-color: transparent; }
+  .rejilla { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 14px; }
+  @media (max-width: 860px) { .rejilla { grid-template-columns: 1fr; } }
+  .caja { background: var(--panel); border: 1px solid var(--borde); border-radius: var(--radio); padding: 12px; }
+  .datos { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+  .dato { background: var(--panel2); border-radius: 9px; padding: 6px 10px; min-width: 84px; }
+  .dato b { display: block; font-size: 17px; font-variant-numeric: tabular-nums; }
+  .dato small { color: var(--suave); font-size: 12px; }
+  #lienzo { width: 100%; display: block; border-radius: 8px; background: #0c0a08; touch-action: manipulation;
+    cursor: crosshair; }
+  .pie { display: flex; justify-content: space-between; gap: 8px; color: var(--suave); font-size: 13px; margin-top: 6px;
+    flex-wrap: wrap; }
+  h2 { font-size: 14px; text-transform: uppercase; letter-spacing: .8px; color: var(--suave); margin: 2px 0 8px; }
+  .tipos { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+  @media (max-width: 380px) { .tipos { grid-template-columns: repeat(3, 1fr); } }
+  button { font: inherit; color: var(--texto); background: var(--panel2); border: 1px solid var(--borde);
+    border-radius: 10px; padding: 8px 6px; cursor: pointer; }
+  button:hover { border-color: #5a4a3a; }
+  button.sel { border-color: var(--oro); box-shadow: inset 0 0 0 1px var(--oro); background: #3a2f22; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  .tipo { display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 12px; }
+  .tipo i { font-style: normal; font-size: 22px; line-height: 1.1; }
+  .fila { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
+  .fila button { padding: 6px 10px; font-size: 13px; }
+  .objetivo { margin-top: 12px; padding: 10px; border-radius: 10px; background: var(--panel2); color: var(--suave);
+    min-height: 44px; }
+  .objetivo b { color: var(--texto); }
+  #mandar { width: 100%; margin-top: 10px; padding: 12px; font-size: 16px; font-weight: 600; background: var(--oro);
+    color: #1d1405; border: none; position: relative; overflow: hidden; }
+  #mandar:disabled { background: #5d4b2a; color: #c9b48a; opacity: 1; }
+  #barra { position: absolute; left: 0; bottom: 0; height: 4px; background: #fff6; width: 0; }
+  ul { list-style: none; margin: 0; padding: 0; }
+  li { padding: 7px 0; border-top: 1px solid var(--borde); font-size: 13px; }
+  li:first-child { border-top: none; }
+  li .quien { display: inline-block; min-width: 44px; padding: 1px 6px; border-radius: 6px; font-size: 11px;
+    text-align: center; margin-right: 6px; background: var(--panel2); color: var(--suave); }
+  li .quien.tu { background: var(--oro); color: #1d1405; }
+  li .no { color: var(--rojo); }
+  .leyenda { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; font-size: 12px; color: var(--suave); }
+  .leyenda span::before { content: ""; display: inline-block; width: 11px; height: 11px; border-radius: 3px;
+    margin-right: 6px; vertical-align: -1px; background: var(--c); }
+  #aviso { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); background: #000d; color: #fff;
+    padding: 10px 16px; border-radius: 10px; font-size: 14px; opacity: 0; transition: opacity .25s; pointer-events: none;
+    max-width: calc(100% - 32px); text-align: center; }
+  #aviso.ver { opacity: 1; }
+  #velo { position: fixed; inset: 0; background: #000b; display: none; align-items: center; justify-content: center;
+    padding: 16px; }
+  #velo .caja { max-width: 360px; width: 100%; }
+  #velo input { width: 100%; font: inherit; font-size: 22px; letter-spacing: 6px; text-align: center; padding: 10px;
+    border-radius: 10px; border: 1px solid var(--borde); background: var(--panel2); color: var(--texto); margin: 10px 0; }
+  .mensaje { color: var(--suave); padding: 30px 10px; text-align: center; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Tractorgobrrr <span>· control remoto</span></h1>
+  <span id="estado" class="pill">conectando…</span>
+</header>
+
+<div class="rejilla">
+  <section class="caja">
+    <div class="datos">
+      <div class="dato"><small>Paso</small><b id="dPaso">–</b></div>
+      <div class="dato"><small>Sembrado</small><b id="dSembrado">–</b></div>
+      <div class="dato"><small>Surcado</small><b id="dSurcado">–</b></div>
+      <div class="dato"><small>Tractores</small><b id="dTractores">–</b></div>
+      <div class="dato"><small>Fuego</small><b id="dFuego">–</b></div>
+    </div>
+    <div id="sinPartida" class="mensaje" hidden></div>
+    <canvas id="lienzo" width="600" height="620" aria-label="Mapa del campo"></canvas>
+    <div class="pie"><span id="celdaHover">Toca una celda del campo</span><span id="nota"></span></div>
+  </section>
+
+  <aside>
+    <div class="caja">
+      <h2>Qué mandar</h2>
+      <div class="tipos" id="tipos">
+        <button class="tipo sel" data-tipo="roca"><i>🪨</i>Roca</button>
+        <button class="tipo" data-tipo="incendio"><i>🔥</i>Incendio</button>
+        <button class="tipo" data-tipo="avioneta"><i>✈️</i>Avioneta</button>
+        <button class="tipo" data-tipo="falla"><i>🔧</i>Falla</button>
+        <button class="tipo" data-tipo="explosion"><i>💥</i>Explota</button>
+      </div>
+      <div class="fila" id="tamanos">
+        <button data-t="1x1" class="sel">1×1</button><button data-t="2x1">2×1</button><button data-t="2x2">2×2</button>
+        <button data-t="3x2">3×2</button>
+      </div>
+      <div class="fila" id="tractores" hidden></div>
+      <div class="objetivo" id="objetivo">Toca en el mapa dónde quieres la roca.</div>
+      <button id="mandar" disabled>Mandar<span id="barra"></span></button>
+    </div>
+    <div class="caja" style="margin-top:14px">
+      <h2>Lo último que pasó</h2>
+      <ul id="lista"><li class="mensaje" style="padding:8px 0">Todavía nada.</li></ul>
+    </div>
+    <div class="caja" style="margin-top:14px">
+      <h2>Mapa</h2>
+      <div class="leyenda">
+        <span style="--c:#a98457">Sin surcar</span><span style="--c:#6e4a2b">Surcada</span>
+        <span style="--c:#4c8b3f">Sembrada</span><span style="--c:#8f9399">Roca / obstáculo</span>
+        <span style="--c:#ff7a1a">Fuego</span><span style="--c:#1e1b19">Quemada</span>
+        <span style="--c:#d9dde3">Restos de avioneta</span><span style="--c:#dc2828">Zona prohibida</span>
+        <span style="--c:#f2c230">Surcador</span><span style="--c:#7fd36b">Sembradora</span>
+        <span style="--c:#4fa8ff">Pipa</span><span style="--c:#ff9440">Grúa</span>
+      </div>
+    </div>
+  </aside>
+</div>
+
+<div id="velo"><div class="caja">
+  <h2>Código de acceso</h2>
+  <div style="color:var(--suave);font-size:14px">Pídeselo a quien está jugando: sale en el panel del M3 (tecla L) y en la liga que te pasó.</div>
+  <input id="codigo" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="0000">
+  <button id="entrar" style="width:100%;padding:10px;background:var(--oro);color:#1d1405;border:none;font-weight:600">Entrar</button>
+</div></div>
+<div id="aviso"></div>
+
+<script>
+(() => {
+  "use strict";
+  const COLORES = { P: "#5b544c", C: "#7c6d58", L: "#a98457", S: "#6e4a2b", E: "#4c8b3f", O: "#8f9399", Q: "#1e1b19" };
+  const NOMBRE = { roca: "Roca", incendio: "Incendio", avioneta: "Avioneta", falla: "Falla", explosion: "Explosión" };
+  const QUIEN = { remoto: ["tú", "tu"], azar: ["azar", ""], unity: ["juego", ""] };
+  const $ = (id) => document.getElementById(id);
+  const lienzo = $("lienzo"), ctx = lienzo.getContext("2d");
+  const capa = document.createElement("canvas"), cctx = capa.getContext("2d");
+  let codigo = new URLSearchParams(location.search).get("c") || leer("codigo") || "";
+  let vista = null, tipo = "roca", tam = [1, 1], celda = null, tractor = "", espera = 0, esperaTotal = 3;
+  let enviando = false, fallas = 0, ultimaCeldas = "";
+
+  function leer(k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } }
+  function guardar(k, v) { try { sessionStorage.setItem(k, v); } catch (e) { /* sin almacenamiento */ } }
+
+  function aviso(texto) {
+    const a = $("aviso"); a.textContent = texto; a.classList.add("ver");
+    clearTimeout(aviso.t); aviso.t = setTimeout(() => a.classList.remove("ver"), 2600);
+  }
+  function estado(texto, clase) { const e = $("estado"); e.textContent = texto; e.className = "pill " + (clase || ""); }
+
+  // ------------------------------------------------------------ estado del juego
+  async function preguntar() {
+    if (!codigo) { $("velo").style.display = "flex"; setTimeout(preguntar, 500); return; }
+    try {
+      const r = await fetch(`/api/estado?c=${encodeURIComponent(codigo)}`, { cache: "no-store" });
+      if (r.status === 403) { estado("código incorrecto", "mal"); $("velo").style.display = "flex"; return; }
+      const d = await r.json();
+      fallas = 0;
+      espera = d.espera_s || 0;
+      if (!d.partida) {
+        vista = null;
+        estado("conectado · sin partida", "");
+        $("sinPartida").hidden = false; $("sinPartida").textContent = d.mensaje || "Esperando partida…";
+        lienzo.hidden = true;
+      } else {
+        vista = d;
+        $("sinPartida").hidden = true; lienzo.hidden = false;
+        estado(d.terminada ? "partida terminada" : "conectado · tú mandas los eventos", d.terminada ? "" : "ok");
+        datos(); lista(); tractoresUI();
+      }
+    } catch (e) {
+      if (++fallas > 2) estado("sin conexión con el juego", "mal");
+    } finally {
+      setTimeout(preguntar, 500);
+    }
+  }
+
+  function datos() {
+    const v = vista, activos = v.tractores.filter(t => !t.destruido && !t.fuera).length;
+    $("dPaso").textContent = v.t;
+    $("dSembrado").textContent = Math.round(v.sembrado * 100) + " %";
+    $("dSurcado").textContent = Math.round(v.surcado * 100) + " %";
+    $("dTractores").textContent = `${activos}/${v.tractores.length}`;
+    $("dFuego").textContent = v.fuego.length / 2;
+    $("nota").textContent = v.avionetas_en_camino ? `✈️ ${v.avionetas_en_camino} avioneta(s) en camino` : "";
+  }
+
+  function lista() {
+    const ul = $("lista"), filas = [];
+    const eventos = vista.eventos.slice().reverse();
+    for (const e of eventos.slice(0, 7)) {
+      const [q, c] = QUIEN[e.origen] || ["juego", ""];
+      const donde = e.tractor ? e.tractor : (e.x >= 0 ? `(${e.x}, ${e.y})` : "");
+      const res = e.aplicado ? "" : ` <span class="no">— no se pudo: ${esc(e.motivo)}</span>`;
+      filas.push(`<li><span class="quien ${c}">${q}</span>${NOMBRE[e.tipo] || esc(e.tipo)} ${esc(donde)} · paso ${e.t}${res}</li>`);
+    }
+    ul.innerHTML = filas.join("") || '<li class="mensaje" style="padding:8px 0">Todavía nada.</li>';
+  }
+  function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
+
+  function tractoresUI() {
+    const caja = $("tractores");
+    const ids = ["", ...vista.tractores.filter(t => !t.destruido).map(t => t.id)];
+    const actual = Array.from(caja.children).map(b => b.dataset.id).join(",");
+    if (actual !== ids.join(",")) {
+      caja.innerHTML = ids.map(id => `<button data-id="${id}">${id || "Que escoja el juego"}</button>`).join("");
+    }
+    for (const b of caja.children) {
+      const t = vista.tractores.find(x => x.id === b.dataset.id);
+      b.classList.toggle("sel", b.dataset.id === tractor);
+      b.disabled = !!(t && (t.fuera || t.herr));
+      b.title = t && t.herr ? `${t.id} va con la ${t.herr}` : (t && t.fuera ? `${t.id} ya está descompuesto` : "");
+    }
+  }
+
+  // ------------------------------------------------------------ dibujo
+  function dibujar(ahora) {
+    requestAnimationFrame(dibujar);
+    const v = vista;
+    if (!v || lienzo.hidden) return;
+    const css = lienzo.clientWidth, dpr = window.devicePixelRatio || 1;
+    const lado = css / v.ancho, alto = lado * v.alto;
+    if (lienzo.width !== Math.round(css * dpr) || lienzo.height !== Math.round(alto * dpr)) {
+      lienzo.width = Math.round(css * dpr); lienzo.height = Math.round(alto * dpr);
+      lienzo.style.height = alto + "px"; ultimaCeldas = "";
+    }
+    if (ultimaCeldas !== v.celdas) {   // la imagen base: un píxel por celda
+      capa.width = v.ancho; capa.height = v.alto;
+      const img = cctx.createImageData(v.ancho, v.alto);
+      for (let y = 0; y < v.alto; y++) for (let x = 0; x < v.ancho; x++) {
+        const k = COLORES[v.celdas[y * v.ancho + x]] || "#000";
+        const i = ((v.alto - 1 - y) * v.ancho + x) * 4;
+        img.data[i] = parseInt(k.slice(1, 3), 16); img.data[i + 1] = parseInt(k.slice(3, 5), 16);
+        img.data[i + 2] = parseInt(k.slice(5, 7), 16); img.data[i + 3] = 255;
+      }
+      cctx.putImageData(img, 0, 0); ultimaCeldas = v.celdas;
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(capa, 0, 0, css, alto);
+    const px = (x) => x * lado, py = (y) => (v.alto - 1 - y) * lado;
+    const celdas = (arr, f) => { for (let i = 0; i < arr.length; i += 2) f(arr[i], arr[i + 1]); };
+    // zona prohibida
+    ctx.fillStyle = "rgba(220,40,40,0.33)";
+    celdas(v.zona, (x, y) => ctx.fillRect(px(x), py(y), lado, lado));
+    // restos de la avioneta
+    ctx.fillStyle = "#d9dde3";
+    celdas(v.avioneta, (x, y) => ctx.fillRect(px(x) + lado * .1, py(y) + lado * .1, lado * .8, lado * .8));
+    // fuego que parpadea
+    celdas(v.fuego, (x, y) => {
+      const f = 0.55 + 0.45 * Math.sin(ahora / 90 + x * 1.7 + y * 2.3);
+      ctx.fillStyle = `rgba(255,${Math.round(90 + 110 * f)},26,${0.75 + 0.25 * f})`;
+      ctx.fillRect(px(x), py(y), lado, lado);
+    });
+    // estación
+    const [dx, dy] = v.deposito;
+    ctx.fillStyle = "#e7b54a"; ctx.fillRect(px(dx) - lado * .5, py(dy) - lado * .5, lado * 2, lado * 1.5);
+    // tractores
+    const r = Math.max(4, lado * 0.9);
+    ctx.font = `600 ${Math.max(10, r * 1.1)}px system-ui, sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "bottom";
+    for (const t of v.tractores) {
+      const cx = px(t.x) + lado / 2, cy = py(t.y) + lado / 2;
+      const color = t.destruido ? "#2b2b2b" : t.fuera ? "#9a9a9a" : t.herr === "pipa" ? "#4fa8ff"
+        : t.herr === "grua" ? "#ff9440" : t.impl === "sembradora" ? "#7fd36b" : "#f2c230";
+      ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fillStyle = color; ctx.fill();
+      ctx.lineWidth = Math.max(1.5, r * .22); ctx.strokeStyle = t.id === tractor ? "#fff" : "#0008"; ctx.stroke();
+      if (t.destruido) {
+        ctx.strokeStyle = "#ef5a4c"; ctx.lineWidth = 2; ctx.beginPath();
+        ctx.moveTo(cx - r * .6, cy - r * .6); ctx.lineTo(cx + r * .6, cy + r * .6);
+        ctx.moveTo(cx + r * .6, cy - r * .6); ctx.lineTo(cx - r * .6, cy + r * .6); ctx.stroke();
+      }
+      ctx.fillStyle = "#fff"; ctx.strokeStyle = "#000a"; ctx.lineWidth = 3;
+      ctx.strokeText(t.id, cx, cy - r - 1); ctx.fillText(t.id, cx, cy - r - 1);
+    }
+    // lo que escogió
+    if (celda && necesitaCelda()) {
+      const w = tipo === "roca" ? tam[0] : tipo === "avioneta" ? 2 : 1, h = tipo === "roca" ? tam[1] : tipo === "avioneta" ? 2 : 1;
+      const p = 0.5 + 0.5 * Math.sin(ahora / 160);
+      ctx.lineWidth = 2.5; ctx.strokeStyle = `rgba(255,255,255,${0.55 + 0.45 * p})`;
+      ctx.strokeRect(px(celda.x), py(celda.y + h - 1), lado * w, lado * h);
+    }
+  }
+
+  // ------------------------------------------------------------ escoger
+  const necesitaCelda = () => tipo === "roca" || tipo === "incendio" || tipo === "avioneta";
+
+  function celdaDe(ev) {
+    if (!vista) return null;
+    const b = lienzo.getBoundingClientRect(), lado = b.width / vista.ancho;
+    const x = Math.floor((ev.clientX - b.left) / lado), y = vista.alto - 1 - Math.floor((ev.clientY - b.top) / lado);
+    if (x < 0 || x >= vista.ancho || y < 0 || y >= vista.alto) return null;
+    return { x, y };
+  }
+
+  lienzo.addEventListener("pointermove", (ev) => {
+    const c = celdaDe(ev);
+    $("celdaHover").textContent = c ? `Celda (${c.x}, ${c.y})` : "Toca una celda del campo";
+  });
+  lienzo.addEventListener("click", (ev) => {
+    const c = celdaDe(ev);
+    if (!c) return;
+    if (necesitaCelda()) {
+      if (c.y < vista.y0 || c.y > vista.y1) { aviso("Eso es el patio o la cabecera: escoge una celda del campo"); return; }
+      celda = c;
+    } else {
+      let mejor = null, d = 1e9;
+      for (const t of vista.tractores) {
+        if (t.destruido) continue;
+        const dd = Math.abs(t.x - c.x) + Math.abs(t.y - c.y);
+        if (dd < d) { d = dd; mejor = t; }
+      }
+      if (mejor && d <= 6) tractor = mejor.id;
+      tractoresUI();
+    }
+    objetivo();
+  });
+
+  $("tipos").addEventListener("click", (ev) => {
+    const b = ev.target.closest("button"); if (!b) return;
+    tipo = b.dataset.tipo;
+    for (const x of $("tipos").children) x.classList.toggle("sel", x === b);
+    $("tamanos").hidden = tipo !== "roca";
+    $("tractores").hidden = necesitaCelda();
+    objetivo();
+  });
+  $("tamanos").addEventListener("click", (ev) => {
+    const b = ev.target.closest("button"); if (!b) return;
+    tam = b.dataset.t.split("x").map(Number);
+    for (const x of $("tamanos").children) x.classList.toggle("sel", x === b);
+  });
+  $("tractores").addEventListener("click", (ev) => {
+    const b = ev.target.closest("button"); if (!b || b.disabled) return;
+    tractor = b.dataset.id; tractoresUI(); objetivo();
+  });
+
+  function objetivo() {
+    const o = $("objetivo");
+    if (necesitaCelda()) {
+      const que = { roca: "la roca", incendio: "el incendio", avioneta: "que se estrelle la avioneta" }[tipo];
+      o.innerHTML = celda ? `${NOMBRE[tipo]} en la celda <b>(${celda.x}, ${celda.y})</b>` : `Toca en el mapa dónde quieres ${que}.`;
+    } else {
+      const que = tipo === "falla" ? "se descompone" : "explota";
+      o.innerHTML = tractor ? `<b>${tractor}</b> ${que}` : `Toca un tractor (o deja que el juego escoja cuál ${que}).`;
+    }
+    boton();
+  }
+
+  function boton() {
+    const b = $("mandar");
+    const listo = vista && !vista.terminada && (!necesitaCelda() || celda);
+    b.disabled = !listo || espera > 0.05 || enviando;
+    b.firstChild.textContent = espera > 0.05 ? `Espera ${espera.toFixed(1)} s` : enviando ? "Mandando…" : `Mandar ${NOMBRE[tipo].toLowerCase()}`;
+    $("barra").style.width = espera > 0 ? `${100 * (1 - espera / esperaTotal)}%` : "0";
+  }
+  setInterval(() => { espera = Math.max(0, espera - 0.1); boton(); }, 100);
+
+  $("mandar").addEventListener("click", async () => {
+    const cuerpo = { tipo };
+    if (necesitaCelda()) {
+      Object.assign(cuerpo, { x: celda.x, y: celda.y });
+      if (tipo === "roca") Object.assign(cuerpo, { ancho: tam[0], alto: tam[1] });
+    } else cuerpo.tractor = tractor;
+    enviando = true; boton();
+    try {
+      const r = await fetch(`/api/evento?c=${encodeURIComponent(codigo)}`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(cuerpo) });
+      const d = await r.json();
+      if (r.ok) {
+        espera = esperaTotal = d.espera_s || 3;
+        aviso(tipo === "avioneta" ? "✈️ La avioneta va en camino…" : `${NOMBRE[tipo]} mandado`);
+        if (!necesitaCelda()) tractor = "";
+      } else aviso(d.error || `No se pudo (HTTP ${r.status})`);
+    } catch (e) { aviso("No hay conexión con el juego"); }
+    enviando = false; objetivo();
+  });
+
+  function entrar() {
+    codigo = $("codigo").value.trim();
+    guardar("codigo", codigo);
+    $("velo").style.display = "none";
+    estado("conectando…");
+  }
+  $("entrar").addEventListener("click", entrar);
+  $("codigo").addEventListener("keydown", (e) => { if (e.key === "Enter") entrar(); });
+
+  if (codigo) guardar("codigo", codigo);
+  objetivo();
+  preguntar();
+  requestAnimationFrame(dibujar);
+})();
+</script>
+</body>
+</html>
