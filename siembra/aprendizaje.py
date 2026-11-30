@@ -340,13 +340,17 @@ class Aprendiz:
       - ``usar``: la mejor acción conocida (sin explorar); un estado que nunca vio usa la regla.
       - ``explorar``: épsilon-greedy y guarda las transiciones (el entrenador actualiza la tabla después).
       - ``aprender``: épsilon-greedy y actualiza la tabla en el momento (aprendizaje en línea).
+
+    Una tabla de despliegues pareados (`siembra/despliegues.py`, `meta.metodo = "despliegues"`) guarda diferencias de
+    puntaje medidas con copias de la partida, no recompensas por paso: con ella ``aprender`` juega como ``usar`` (ni
+    explora ni la mueve), para no mezclarle otra cosa.
     """
 
     def __init__(self, tabla, modo="usar", epsilon=0.0, gamma=None, semilla=0, decisiones=None):
         self.tabla = tabla
         # decisiones que se toman con Q-learning; las demás, con la regla del M3 (no se registran)
         self.activas = set(decisiones if decisiones is not None else ACCIONES)
-        self.modo = modo
+        self.modo = "usar" if modo == "aprender" and tabla.meta.get("metodo") == "despliegues" else modo
         self.epsilon = float(epsilon)
         # gamma y horizontes son de la tabla (v1: 0.97 y HORIZONTE; v2: los de su meta)
         self.gamma = float(gamma) if gamma is not None else tabla.gamma()
@@ -671,6 +675,18 @@ ESCENARIOS_EVAL = {
 }
 
 
+def _ruta_tabla(ruta):
+    """Ruta absoluta de una tabla para evaluar: relativa a la carpeta actual o, si ahí no está, a la del proyecto (como
+    la lee el modelo). Si no existe es un error: el modelo jugaría con una tabla vacía —es decir, con las reglas— sin
+    avisar, y la comparación saldría "igual a las reglas" sin haber probado la tabla (pasó el 30/11)."""
+    ruta = Path(ruta)
+    if not ruta.is_absolute():
+        ruta = ruta.resolve() if ruta.exists() else RAIZ / ruta
+    if not ruta.exists():
+        raise FileNotFoundError(f"no existe la tabla {ruta}: sin ella M3 jugaría con las reglas")
+    return ruta
+
+
 def evaluar(semillas=10, nucleos=None, ruta=TABLA_DEFECTO, flotas=(2, 3, 4), escenarios=None, salida=None,
             semilla0=9000, con_reglas=True, extra=None):
     """M3 con reglas contra M3 con Q-learning en los mismos escenarios y semillas (semillas nuevas: 9000+, que el
@@ -680,6 +696,7 @@ def evaluar(semillas=10, nucleos=None, ruta=TABLA_DEFECTO, flotas=(2, 3, 4), esc
     import os
     import pandas as pd
     nucleos = nucleos or max(1, (os.cpu_count() or 2) - 1)
+    ruta = _ruta_tabla(ruta)
     tareas, nombres = [], []
     for nombre, cambios in (escenarios or ESCENARIOS_EVAL).items():
         for n in flotas:

@@ -323,6 +323,78 @@ viejas se cargan igual y esa parte se ignora). El juego (`AgenteCoordinador`) pr
   juego no hay contra qué comparar, así que ahí el premio es 0 y lo que se aprende jugando no cambia nada de eso.
   Entrenar cuesta el doble (cada episodio corre dos veces).
 
+**Resultado.** Se entrenó una tabla v2 nueva con todo esto (6000 episodios, 12 núcleos, ~2.2 h; copias cada ~1000) y se
+evaluó con un criterio fijado antes de ver nada (`resultados/rocas_recompensas_30nov/plan_fijado_antes.md`): escoger
+entre las copias de 3000 a 6000 episodios en semillas 40000+ y confirmar en 50000+ (360 pares cada vez) que le gane en
+puntaje a la tabla del juego (B) con el intervalo completo arriba de 0, sin quemar más ni cubrir menos y sin violaciones.
+
+| Puntaje contra B (IC 95 %) | Semillas | Resultado |
+|---|---|---|
+| copia de 4032 (la mejor de 3072, 4032, 5088 y 6000) | 40000+ (escoger) | +157.8 ± 130.1 |
+| la misma | 50000+ (confirmar) | **+4.1 ± 114.6**: no pasa |
+| la misma (ya fuera del criterio) | 70000+ | −38.7 ± 112.5 |
+
+**No se adoptó**: el juego sigue con B. Lo de las semillas 40000+ era sobre todo suerte de escoger la mejor de cuatro
+copias ruidosas; para eso está confirmar en otras semillas. La tabla sí se aparta de la regla (~1.2 % de sus
+decisiones), sin violaciones de seguridad.
+
+*Ojo, error corregido:* la primera vez que se corrió esta evaluación las tablas se pasaron con rutas relativas; el
+modelo las busca desde la carpeta del proyecto, no las encontró y jugó con una tabla vacía —es decir, con las
+reglas— sin avisar, así que todo salió "idéntico a las reglas". Desde entonces `evaluar` falla si la tabla no existe
+(`_ruta_tabla`, con prueba) y esos resultados se tiraron.
+
+## Despliegues pareados (30/11/2026, madrugada)
+
+Aprender del resultado de partidas enteras es muy ruidoso: el fuego, las avionetas y las fallas cambian el puntaje de
+una partida a otra mucho más que cualquier decisión, y con eso ni 6000 episodios bastan para saber si apartarse de la
+regla ayuda (ver "Aprendizaje v2" y "Rocas fijas y recompensas nuevas"). `siembra/despliegues.py` mide el efecto de
+una decisión directamente:
+
+1. Juega una partida de entrenamiento con las reglas (las mismas partidas al azar de `entrenar`).
+2. Escoge hasta 4 de sus decisiones, cada una de un estado distinto y con más de una acción permitida.
+3. Vuelve a jugar la partida hasta justo antes de esa decisión y la **copia completa** (`copy.deepcopy`: posiciones,
+   fuego, mensajes en camino y el estado de los generadores aleatorios). En cada copia fuerza otra acción y sigue con
+   las reglas hasta el final.
+4. La diferencia de puntaje (celdas sembradas − 0.1 × tractores × pasos) entre cada copia y la partida original es la
+   ventaja de esa acción sobre la regla en ese momento. Como las copias arrancan idénticas (misma suerte), el resto de
+   la partida casi no mete ruido. Se revisó que forzar la misma acción repite la partida exacta.
+
+La tabla (`tabla_de_muestras`) es una `TablaQ` con `meta.metodo = "despliegues"`: por estado y acción, el promedio y
+la varianza de esas diferencias (la regla vale 0). Decide igual que v2: la regla, salvo que otra acción sea mejor con
+confianza (`z` errores estándar, al menos `n_min` comparaciones de cada una). En el juego no sigue aprendiendo
+(`aprender` juega como `usar`): lo que se aprende jugando son recompensas por paso y mezclarlas le movería los
+promedios. Es mejora de política sobre las reglas por Monte Carlo con números aleatorios comunes.
+
+Para poder copiar el modelo hubo que evitar un ciclo de agentpy (`Object.__getattr__` pide atributos para armar su
+mensaje de error y en un objeto a medio copiar eso no termina); `_copiable()` lo cambia por uno que solo dice el nombre
+del atributo, y solo en los procesos que copian partidas.
+
+**Resultado** (`resultados/despliegues_30nov/`, criterio fijado antes en `plan_fijado_antes.md`). 2000 partidas de
+entrenamiento (12 núcleos, ~1.6 h) dieron 6 598 comparaciones (hilera 2 108, paso 1 363, pipas 3 127). En promedio
+salió a favor rodear o soltar la hilera en vez de esperar junto al fuego, ceder el paso a la pipa y mandar todas las
+pipas a un fuego que crece, pero con mucho ruido: aunque las copias arrancan idénticas, en cuanto una acción cambia la
+partida el fuego tira otros dados, y cada comparación varía ~700–900 celdas. De ahí se armaron 8 tablas (z ∈ {0.5, 1, 2,
+3} × n_min ∈ {10, 30}), que se apartan de la regla en 0 a 37 estados.
+
+| Puntaje contra B (IC 95 %) | Semillas | Resultado |
+|---|---|---|
+| la mejor de las 8 (z = 2, n_min = 10) | 60000+ (escoger) | +18.9 ± 76.9 |
+| la misma | 70000+ (confirmar) | **−41.8 ± 72.9**: no pasa |
+
+Las más atrevidas (z = 0.5) perdieron feo en la partida del juego (80 ha): apartarse de la regla en muchos estados
+con pocas comparaciones cada uno junta errores. **No se adoptó.**
+
+## Qué quedó claro el 30/11
+
+Juntando las cuatro tandas de semillas nuevas de esa noche (40000+, 50000+, 60000+ y 70000+; 1 440 pares), la tabla
+del juego (B) contra las reglas: puntaje −10.5 ± 43.8, quemado −0.14 ± 0.24 ha, cobertura +0.004 ± 0.008 y tiempo
++0.29 ± 0.33 h: **empate**. Con tres maneras distintas de aprender (v2, v2 con premio final y despliegues pareados) y
+con criterios fijados antes, nada le gana a las reglas en estas tres decisiones (hilera, paso, pipas). Si apartarse
+de la regla ayuda, es por menos de ~45 celdas por partida (menos del 1 % de un campo de 80 ha), que es lo que
+alcanzan a ver 1 440 pares. Para que aprender gane de verdad haría falta darle decisiones con más peso (por ejemplo,
+dónde y cuándo cortar un cortafuegos, a qué hilera mandar a cada tractor o cuándo cargar diésel y semilla), no más
+episodios ni otra forma de premiar estas tres.
+
 ## Arreglos al M3 de la revisión (29/11/2026)
 
 Encontrados con una prueba de estrés (todos los eventos juntos y mensajes perdidos) y en campos de 80 ha:
