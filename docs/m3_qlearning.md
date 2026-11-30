@@ -11,15 +11,17 @@ da los mismos resultados que el M3 de reglas, byte por byte (`tests/test_aprendi
 
 | Decisión | Quién | Cuándo decide | Acciones | Regla de siempre |
 |---|---|---|---|---|
-| `hilera` | cada tractor (tabla compartida) | la siguiente celda de su hilera está en zona prohibida (fuego, su margen, una roca) | `esperar` a que se despeje, `rodear` (brinca las celdas bloqueadas y sigue con el resto; las brincadas se vuelven a anunciar cuando la hilera termina), `soltar` la hilera para que la tome otro | esperar; soltar si tarda más de 2 largos de hilera |
+| `hilera` | cada tractor (tabla compartida) | la siguiente celda de su hilera está en zona prohibida (fuego, su margen, restos de avioneta) | `esperar` a que se despeje, `rodear` (brinca las celdas bloqueadas y sigue con el resto; las brincadas se vuelven a anunciar cuando la hilera termina), `soltar` la hilera para que la tome otro | esperar; soltar si tarda más de 2 largos de hilera |
 | `paso` | cada tractor | un vehículo de emergencia (pipa, grúa o remolque) viene a 3 celdas o menos y el tractor está en su camino | `seguir` con lo suyo, `ceder` (se quita a una celda fuera de ese camino y espera 4 pasos) | seguir |
 | `pipas` | coordinador | cuando la regla manda pipa: al confirmar un incendio y cuando crece más de `crecimiento_fuego` | `una_mas` (una pipa) o `todas` (una por cada tractor libre) | una |
-| `rocas` | coordinador | confirma una roca nueva | `rodear` (marca la zona; se pierden esas celdas), `quitar` (subasta urgente: un tractor va por la grúa, levanta la roca en `quitar_min` y la regresa) | rodear |
 | `implemento` (apagada por defecto) | coordinador | ya no queda ningún tractor de una labor (explotaron) y el que queda de la otra todavía tiene trabajo suyo | `esperar` a que lo termine, `cambiar` ya de implemento en la estación | si quedan 2 o más de la otra labor, uno cambia ya; si queda uno solo, primero termina lo suyo |
+
+Hasta el 30/11 había una quinta decisión, `rocas` (rodear o quitar una roca que salía). Desde entonces las rocas son
+fijas desde el inicio y nadie las quita (ver "Rocas fijas y recompensas nuevas"): ya no hay nada que decidir.
 
 Estados (todo discretizado en pocas cubetas, `siembra/aprendizaje.py`):
 
-- `hilera`: causa (fuego, roca u otra zona), si ya va una pipa en camino, tamaño del fuego, largo del tramo bloqueado, celdas que quedan después del tramo y cuánto lleva esperando.
+- `hilera`: causa (fuego, restos u otra zona), si ya va una pipa en camino, tamaño del fuego, largo del tramo bloqueado, celdas que quedan después del tramo y cuánto lleva esperando.
 - `paso`: tipo de emergencia, distancia, salidas libres que tiene el tractor, si la emergencia ya está detenida y qué hace el tractor (trabajando, libre o estacionado).
 - `pipas`: tamaño del fuego, cuánto creció desde la última decisión, pipas ya en camino, tractores libres y qué tan lejos está el fuego de la estación.
 
@@ -27,7 +29,6 @@ Una primera versión dejaba al coordinador decidir en cada revisión si mandaba 
 nunca mandar ayuda (el costo de un tractor distraído se ve en el momento y el beneficio de apagar a tiempo llega
 tarde), y en 80 ha se quemaba más que con la regla. Por eso ahora solo decide **cuántas** manda cuando la regla ya
 manda: nunca menos que la regla.
-- `rocas`: tamaño de la roca, celdas pendientes alrededor, distancia a la estación, tractores libres y si hay grúa.
 
 ## Recompensas
 
@@ -37,13 +38,14 @@ En "celdas de trabajo": una celda trabajada vale +1.
 |---|---|---|
 | cada paso de un tractor | −0.1 (y +1 por celda que trabaja) | `hilera`, `paso` |
 | cada paso que un vehículo de emergencia no avanza porque el tractor está en su camino | −1 | `paso` |
+| cada celda nueva que alcanza el fuego a 5 celdas (50 m) o menos del tractor (desde el 30/11) | −1 | `hilera`, `paso` |
 | cada celda nueva que alcanza el fuego | −1 | `pipas` |
-| cada paso de un tractor dedicado a una emergencia (deja de sembrar) | −0.3 | `pipas`, `rocas` (quitar) |
-| cada celda de una roca que se deja | −2.5 (se pierde esta temporada y estorba las siguientes) | `rocas` (rodear) |
+| cada paso de un tractor dedicado a una emergencia (deja de sembrar) | −0.3 | `pipas` |
+| **premio final** al entrenar (desde el 30/11): celdas sembradas de más que las reglas en la misma corrida, menos 0.1 por tractor por cada paso de más | lo que dé | todas |
 
 Es Q-learning de semi-Markov: una decisión junta la recompensa descontada (γ = 0.97) de los pasos que siguen hasta la
-siguiente decisión del mismo agente (o hasta que la decisión surte todo su efecto: se apagó el fuego, se quitó la
-roca, o pasa su horizonte), y se actualiza `Q(s,a) += α (R + γ^k max Q(s',·) − Q(s,a))` con α = max(0.05, 1/n^0.7).
+siguiente decisión del mismo agente (o hasta que la decisión surte todo su efecto: se apagó el fuego o pasa su
+horizonte), y se actualiza `Q(s,a) += α (R + γ^k max Q(s',·) − Q(s,a))` con α = max(0.05, 1/n^0.7).
 Así aprenden las tablas **v1** (hasta la de 6500 episodios). Desde el 30/11 la tabla del juego es **v2**, que aprende
 distinto (ver "Aprendizaje v2"); una tabla guarda su método en `meta.metodo` y las v1 se siguen usando igual que antes.
 
@@ -143,18 +145,22 @@ a contenerlo (~6 ha, cobertura 92 %). Experimentos y entrenamiento usan el 0.02 
 
 ## Eventos nuevos
 
-- **Rocas que salen** (`eventos.rocas`): durante la corrida va saliendo una roca de 1×1 a `tam_max`×`tam_max` cada
-  `cada_pasos` en promedio (hasta `max_rocas`), en celdas de trabajo lejos de los tractores. Si una sale sobre algo
-  sembrado, esa celda se pierde. El coordinador la confirma como cualquier obstáculo y decide si la rodea o la quita.
-- **Quitar una roca**: misión `quitar` con la grúa (`HERRAMIENTA["quitar"] = "grua"`). Al terminar, esas celdas vuelven
-  a ser tierra sin surcar y el gestor reabre sus hileras. Si el aviso se pierde, el coordinador lo nota desde arriba.
+- **Rocas fijas** (`eventos.rocas`, desde el 30/11): el campo M3 trae entre `min_rocas` y `max_rocas` (1 a 12) rocas de
+  1×1 a `tam_max`×`tam_max` desde el inicio, en lugares al azar (con su propio generador: no cambia ningún otro número
+  aleatorio de la corrida), a 2 celdas o más de cabeceras y bordes y con una celda libre entre una y otra. Son
+  obstáculos del campo: los tractores las conocen y planean sus hileras alrededor, no cuentan como celdas sembrables y
+  **nadie las quita ni las mueve**. A Unity le llegan todas en el primer paso (`rocas_on` con tipo `inicio`). Antes
+  (hasta el 29/11) iban saliendo rocas a media corrida y el coordinador decidía si las rodeaba o las quitaba.
+- **Quitar los restos de la avioneta**: misión `quitar` con la grúa (`HERRAMIENTA["quitar"] = "grua"`), siempre. Al
+  terminar, esas celdas vuelven a ser tierra sin surcar y el gestor reabre sus hileras. Las rocas no se quitan.
 - **Eventos desde fuera** (`Eventos.inyectar`, los usa el servidor en vivo para Unity): `incendio` (en una celda),
-  `roca`, `avioneta` (escombros 2×2 + fuego alrededor), `falla` (un tractor se descompone) y `explosion` (se
-  descompone para siempre y prende fuego alrededor; la grúa lleva sus restos a la orilla del patio).
+  `avioneta` (escombros 2×2 + fuego alrededor), `falla` (un tractor se descompone) y `explosion` (se descompone para
+  siempre y prende fuego alrededor; la grúa lleva sus restos a la orilla del patio). Una `roca` ya no se aplica: el
+  backend contesta que las rocas solo están desde el inicio.
 
 ## Servidor para Unity (M3 en vivo)
 
-El escenario M3 (tecla 3) usa la tabla aprendida y rocas que salen solas. Es **en vivo**: el modelo no se adelanta más
+El escenario M3 (tecla 3) usa la tabla aprendida y de 1 a 12 rocas fijas desde el inicio. Es **en vivo**: el modelo no se adelanta más
 de 12 pasos a lo que Unity ya pidió, así un evento del usuario se ve casi al momento, y acepta
 `POST /api/simulaciones/{id}/eventos`. Cada frame de M3 trae `m3` con los cambios del fuego y las rocas, la zona
 prohibida, los remolques, los tractores destruidos y lo nuevo del registro (incluidas las decisiones de Q-learning con su
@@ -163,7 +169,10 @@ mandan exactamente lo mismo que antes.
 
 ## Eventos al azar, cambio de implemento y control remoto (29/11/2026, tarde)
 
-**Eventos al azar** (`eventos.azar`, apagado en los experimentos; prendido en el juego). Cada paso, con probabilidad
+**Eventos al azar** (`eventos.azar`, apagado en los experimentos; prendido en el juego). *Desde el 30/11 ya no salen
+rocas: los pesos son incendio 0.20, avioneta 0.09, falla 0.10 y explosión 0.06, sale uno cada 890 pasos (para que esos
+salgan igual de seguido que antes) y si ya hay fuego o no se puede descomponer nadie, no sale nada. Lo que sigue es como
+quedó el 29/11.* Cada paso, con probabilidad
 `1/cada_pasos`, sale un evento escogido con estos pesos: roca 0.55, incendio 0.20, avioneta 0.09, falla 0.10 y
 explosión 0.06 en el juego (en `config/parametros.json` el defecto es 0.50 / 0.24 / 0.10 / 0.10 / 0.06 y uno cada
 220 pasos). Si ya hay fuego, un incendio, una avioneta o una explosión se vuelve roca. Si no se puede descomponer
@@ -199,8 +208,8 @@ de la corrida. La tabla y su evaluación están en `resultados/entrenamiento_ext
 
 **Control remoto** (`servidor/remoto.py` y `servidor/remoto.html`). Otra persona en la misma red abre
 `http://<ip-de-esta-pc>:8767/?c=<código>` en su navegador (también en el celular): ve el campo en vivo (tierra, surcos,
-siembra, rocas, fuego, zona prohibida, restos de la avioneta y los tractores con su implemento) y escoge dónde sale una
-roca (1×1 a 3×2), dónde empieza un incendio o dónde se estrella una avioneta, o qué tractor se descompone o explota (o
+siembra, rocas, fuego, zona prohibida, restos de la avioneta y los tractores con su implemento) y escoge dónde empieza
+un incendio o dónde se estrella una avioneta (hasta el 29/11 también dónde salía una roca), o qué tractor se descompone o explota (o
 que escoja el juego). La nuke no está: solo se activa tecleando NAZI en el juego.
 
 - Escucha en `0.0.0.0:8767` (`--remoto-puerto`, `TRACTORGOBRRR_REMOTO_PUERTO`; 0 = apagado). La API de Unity sigue solo
@@ -287,6 +296,32 @@ las reglas sin ese costo, así que reemplazó a la de 6500 en `config/q_m3.json`
 implemento sigue apagada: prenderla no cambió nada. El fuego varía tanto de una semilla a otra que una diferencia real
 menor a ~0.4 ha no se ve ni con 900 pares; para que aprender gane más que eso harían falta otros estados o recompensas,
 no más episodios.
+
+## Rocas fijas y recompensas nuevas (30/11/2026)
+
+Pedido del usuario: las rocas no se quitan ni se mueven y están desde el inicio (al azar, de 1 a 12, en cualquier
+lugar y de distintos tamaños); y cambiar lo que se premia.
+
+**Rocas.** `eventos.rocas` ahora pone de `min_rocas` a `max_rocas` rocas fijas al crear el campo (ver "Eventos
+nuevos"). Ya no salen a media corrida: ni solas, ni al azar, ni las que se soltaban a mano (tecla P y F9 en Unity, el
+botón de la página del control remoto). La grúa solo quita restos de avioneta. Se quitó la decisión `rocas` (las tablas
+viejas se cargan igual y esa parte se ignora). El juego (`AgenteCoordinador`) prende las rocas fijas y su azar sale cada
+890 pasos en vez de 400: antes el 55 % de los eventos eran rocas, así los demás salen igual de seguido.
+
+**Recompensas nuevas** (`siembra/aprendizaje.py`):
+
+- **Fuego cerca de los tractores** (`R_QUEMADA_CERCA = −1`, `RADIO_QUEMADA_CERCA = 5`): las decisiones `hilera` y
+  `paso` de un tractor pagan cada celda que empieza a arder a 5 celdas (50 m) o menos de él. Antes solo contaban sus
+  celdas trabajadas; si su decisión dejaba crecer el fuego (por ejemplo, tapándole el paso a la pipa) no le costaba nada.
+- **Premio final** (`PREMIO_FINAL = 1`): al entrenar, cada episodio se corre también con las reglas (misma
+  configuración y semilla) y el premio es `celdas sembradas de más − 0.1 × tractores × pasos de más`, la misma
+  escala del resto de la recompensa (una celda = +1, un paso de tractor = −0.1). Lo recibe cada decisión de la partida,
+  repartido para no contarlo dos veces: la que se cierra sin futuro lo recibe entero y la que sigue con otra decisión,
+  solo `(1 − descuento)`; el resto le llega por el valor de la siguiente, que también lo trae. Así cada Q aprende el
+  promedio del premio final cuando se toma esa acción en ese estado, además de sus pasos. Comparar contra las reglas
+  en la misma corrida quita casi todo el ruido del fuego (lo que se quema por mala suerte se quema en las dos). En el
+  juego no hay contra qué comparar, así que ahí el premio es 0 y lo que se aprende jugando no cambia nada de eso.
+  Entrenar cuesta el doble (cada episodio corre dos veces).
 
 ## Arreglos al M3 de la revisión (29/11/2026)
 
