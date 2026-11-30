@@ -17,6 +17,7 @@ Los tractores siguen siendo autónomos — perciben, reportan, ofertan y se prot
 import numpy as np
 
 from .campo import OBSTACULO, QUEMADA, SEMBRADA, SURCADA, manhattan
+from .planificador import DistanciaReal
 
 COORD = "SUP"
 INF = 10 ** 9
@@ -1734,6 +1735,7 @@ class TractorM3:
             ocupadas = {tr.pos for tr in m.orden if tr is not self}
             junto = {v for c in quedan for v in m.campo.vecinos.get(c, [])
                      if v not in quedan and (self._transitable(v, ocupadas) or v == self.pos)}
+            junto = self._alcanzables(sorted(junto))   # si ninguna se alcanza, espera quieta (no va y viene)
             if not junto:
                 self._emergencia_quieto(t, "esperar", quedan[0])
                 return
@@ -1769,6 +1771,14 @@ class TractorM3:
         m = self.model
         return (v in m.campo.vecinos and v not in self._vedadas and v not in m.bloqueadas
                 and v not in ocupadas and v != m.campo.deposito and v not in m.eventos.celdas_obstaculo)
+
+    def _alcanzables(self, celdas):
+        """De `celdas`, a las que puede llegar desde donde está (con lo que bloquea su planificador; los otros vehículos
+        no cuentan, se mueven). Una celda libre junto al remolcado o a los restos pero encerrada por el fuego o la zona
+        prohibida deja la distancia "infinita" en todas partes, y WHCA* va y viene entre dos celdas (moverse cuesta menos
+        que esperar) hasta que la pipa abre paso: era el "baile" de la grúa (30/11)."""
+        d = DistanciaReal(self.model.campo, self.pos, self.pos, self._bloq())
+        return [v for v in celdas if v == self.pos or d(v) < 1000]
 
     def _paso_apagar(self, t):
         m = self.model
@@ -1853,6 +1863,7 @@ class TractorM3:
                 return
             ocupadas = {tr.pos for tr in m.orden if tr is not self}
             junto = [v for v in m.campo.vecinos.get(destino, []) if self._transitable(v, ocupadas) or v == self.pos]
+            junto = self._alcanzables(junto)   # si ninguna se alcanza, espera quieta a que la pipa abra paso
             if not junto:
                 self._emergencia_quieto(t, "esperar", destino)
                 return
