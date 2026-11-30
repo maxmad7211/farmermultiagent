@@ -77,9 +77,9 @@ V2 = {"gamma": 0.99, "z": 1.0, "n_min": 20, "omega": 0.7,
 
 # Partida como las del juego (servidor/agentes.py, AgenteCoordinador): 80 ha, de 1 a 12 rocas fijas desde el inicio,
 # eventos al azar y el fuego del juego. Se entrena y se evalúa también con esto; una prueba revisa que siga igual que
-# en el servidor. Las rocas ya no salen al azar: para que los demás eventos salgan igual de seguido que antes (cuando
-# el 55 % de los eventos eran rocas), sale uno cada 890 pasos en vez de cada 400.
-JUEGO = {"campo.hectareas": 80, "eventos.azar.activo": True, "eventos.azar.cada_pasos": 890,
+# en el servidor. Las rocas ya no salen al azar. En cada paso sale un evento con probabilidad 1/2200 (pedido del
+# usuario el 30/11; antes 1/890). Las tablas hasta el 30/11 se entrenaron y evaluaron con 1/890.
+JUEGO = {"campo.hectareas": 80, "eventos.azar.activo": True, "eventos.azar.cada_pasos": 2200,
          "eventos.azar.peso_incendio": 0.20, "eventos.azar.peso_avioneta": 0.09,
          "eventos.azar.peso_falla": 0.10, "eventos.azar.peso_explosion": 0.06, "eventos.rocas.activo": True,
          "eventos.incendio.prob_propagacion": 0.015}

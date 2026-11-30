@@ -129,10 +129,11 @@ class AgenteCoordinador(AgenteEscenario):
     cambios_extra = {"aprendizaje.activo": True, "aprendizaje.modo": "aprender", "aprendizaje.epsilon": 0.03,
                      "aprendizaje.guardar": "config/q_m3_juego.json",
                      # Eventos al azar mientras nadie esté conectado desde su navegador (servidor/remoto.py):
-                     # sobre todo incendios; menos, avionetas y fallas. Antes el 55 % eran rocas y salía uno cada
-                     # 400 pasos (~40 s); ya no salen rocas, así que uno cada 890 pasos para que los demás salgan
-                     # igual de seguido que antes (con uno cada 22 s salían ~70 por partida y ardía el 20 % del campo)
-                     "eventos.azar.activo": True, "eventos.azar.cada_pasos": 890,
+                     # sobre todo incendios; menos, avionetas y fallas. No hay horario: en cada paso hay 1/cada_pasos
+                     # de probabilidad de que salga uno. Pedido del usuario (30/11): 1/2200 por paso (~3.7 min de
+                     # juego en promedio, pero pueden salir dos seguidos o ninguno en mucho rato). Antes: 1/400 con
+                     # rocas (55 % de los eventos) y 1/890 sin ellas
+                     "eventos.azar.activo": True, "eventos.azar.cada_pasos": 2200,
                      "eventos.azar.peso_incendio": 0.20, "eventos.azar.peso_avioneta": 0.09,
                      "eventos.azar.peso_falla": 0.10, "eventos.azar.peso_explosion": 0.06,
                      # Pedido del usuario (30/11): de 1 a 12 rocas fijas desde el inicio, en lugares al azar

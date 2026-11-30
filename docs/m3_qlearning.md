@@ -170,9 +170,11 @@ mandan exactamente lo mismo que antes.
 ## Eventos al azar, cambio de implemento y control remoto (29/11/2026, tarde)
 
 **Eventos al azar** (`eventos.azar`, apagado en los experimentos; prendido en el juego). *Desde el 30/11 ya no salen
-rocas: los pesos son incendio 0.20, avioneta 0.09, falla 0.10 y explosión 0.06, sale uno cada 890 pasos (para que esos
-salgan igual de seguido que antes) y si ya hay fuego o no se puede descomponer nadie, no sale nada. Lo que sigue es como
-quedó el 29/11.* Cada paso, con probabilidad
+rocas: los pesos son incendio 0.20, avioneta 0.09, falla 0.10 y explosión 0.06, y si ya hay fuego o no se puede
+descomponer nadie, no sale nada. La probabilidad por paso fue 1/890 (para que esos salgan igual de seguido que antes) y,
+desde la mañana del 30/11, a pedido del usuario, es 1/2200: no hay horario, cada paso tira el dado, así que en promedio
+sale uno cada 2200 pasos (~3.7 min de juego), pero pueden salir dos seguidos o ninguno en mucho rato. Lo que sigue es
+como quedó el 29/11.* Cada paso, con probabilidad
 `1/cada_pasos`, sale un evento escogido con estos pesos: roca 0.55, incendio 0.20, avioneta 0.09, falla 0.10 y
 explosión 0.06 en el juego (en `config/parametros.json` el defecto es 0.50 / 0.24 / 0.10 / 0.10 / 0.06 y uno cada
 220 pasos). Si ya hay fuego, un incendio, una avioneta o una explosión se vuelve roca. Si no se puede descomponer
@@ -306,7 +308,8 @@ lugar y de distintos tamaños); y cambiar lo que se premia.
 nuevos"). Ya no salen a media corrida: ni solas, ni al azar, ni las que se soltaban a mano (tecla P y F9 en Unity, el
 botón de la página del control remoto). La grúa solo quita restos de avioneta. Se quitó la decisión `rocas` (las tablas
 viejas se cargan igual y esa parte se ignora). El juego (`AgenteCoordinador`) prende las rocas fijas y su azar sale cada
-890 pasos en vez de 400: antes el 55 % de los eventos eran rocas, así los demás salen igual de seguido.
+890 pasos en vez de 400: antes el 55 % de los eventos eran rocas, así los demás salen igual de seguido. (Después, el
+mismo 30/11, el usuario pidió 1/2200 por paso; los resultados de esta sección y de las siguientes son con 1/890.)
 
 **Recompensas nuevas** (`siembra/aprendizaje.py`):
 

@@ -27,8 +27,9 @@ DEFECTO_EVENTOS = {
     # Rocas fijas (M3): están desde el inicio de la corrida — entre `min_rocas` y `max_rocas`, de 1x1 a
     # `tam_max` x `tam_max` celdas, en lugares al azar — y nadie las quita ni las mueve
     "rocas": {"activo": False, "min_rocas": 1, "max_rocas": 12, "tam_max": 2},
-    # Eventos al azar (en el juego, mientras no haya nadie conectado mandándolos): uno cada `cada_pasos` en
-    # promedio, escogido con estos pesos — sobre todo incendios; menos, avionetas y fallas (las rocas ya no salen)
+    # Eventos al azar (en el juego, mientras no haya nadie conectado mandándolos): en cada paso sale uno con
+    # probabilidad 1/`cada_pasos` (no hay horario fijo; en promedio, uno cada `cada_pasos`), escogido con estos
+    # pesos — sobre todo incendios; menos, avionetas y fallas (las rocas ya no salen)
     "azar": {"activo": False, "cobertura_disparo": 0.02, "cada_pasos": 220, "max_eventos": 0,
              "peso_incendio": 0.24, "peso_avioneta": 0.10, "peso_falla": 0.10, "peso_explosion": 0.06},
 }
