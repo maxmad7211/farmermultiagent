@@ -1,0 +1,72 @@
+[banco] reglas episodio 0: quemado 6.99 ha, cobertura 0.665, estorbos 0.22
+[banco] q episodio 0: quemado 6.99 ha, cobertura 0.665, estorbos 0.22
+[q] 96/6000 eps=0.350 | retorno medio -73163.9 | premio final  -490.0 | quemado  15.09 ha | estados 235 |   128 s
+[q] 192/6000 eps=0.345 | retorno medio -145126.1 | premio final  -630.5 | quemado  14.30 ha | estados 274 |   272 s
+[q] 288/6000 eps=0.340 | retorno medio -18629.2 | premio final  -192.9 | quemado  13.35 ha | estados 288 |   420 s
+[q] 384/6000 eps=0.336 | retorno medio -77525.8 | premio final  -319.7 | quemado  12.60 ha | estados 317 |   543 s
+[q] 480/6000 eps=0.331 | retorno medio -49814.4 | premio final  -483.2 | quemado  15.76 ha | estados 332 |   679 s
+[q] 576/6000 eps=0.326 | retorno medio -78304.7 | premio final  -511.8 | quemado  17.18 ha | estados 345 |   878 s
+[q] 672/6000 eps=0.321 | retorno medio -24873.4 | premio final  -183.6 | quemado  14.91 ha | estados 354 |  1060 s
+[q] 768/6000 eps=0.316 | retorno medio -35592.5 | premio final  -133.0 | quemado  17.09 ha | estados 360 |  1219 s
+[q] 864/6000 eps=0.312 | retorno medio -179808.6 | premio final  -485.9 | quemado  19.06 ha | estados 366 |  1368 s
+[q] 960/6000 eps=0.307 | retorno medio -55453.8 | premio final  -181.5 | quemado  14.85 ha | estados 375 |  1487 s
+[banco] q episodio 1056: quemado 7.03 ha, cobertura 0.663, estorbos 0.28
+[q] 1056/6000 eps=0.302 | retorno medio -45604.0 | premio final  -263.1 | quemado   9.82 ha | estados 378 |  1591 s
+[q] 1152/6000 eps=0.297 | retorno medio -61709.8 | premio final  -410.4 | quemado  16.68 ha | estados 385 |  1723 s
+[q] 1248/6000 eps=0.292 | retorno medio -62009.7 | premio final  -246.5 | quemado  16.39 ha | estados 387 |  1850 s
+[q] 1344/6000 eps=0.288 | retorno medio -15485.8 | premio final  -333.5 | quemado  15.95 ha | estados 396 |  1961 s
+[q] 1440/6000 eps=0.283 | retorno medio -149927.9 | premio final  -637.3 | quemado  15.64 ha | estados 403 |  2076 s
+[q] 1536/6000 eps=0.278 | retorno medio -26070.2 | premio final   -46.5 | quemado  14.14 ha | estados 406 |  2196 s
+[q] 1632/6000 eps=0.273 | retorno medio -38666.4 | premio final  -158.2 | quemado  14.83 ha | estados 411 |  2313 s
+[q] 1728/6000 eps=0.268 | retorno medio -16390.4 | premio final  -162.0 | quemado  17.86 ha | estados 416 |  2438 s
+[q] 1824/6000 eps=0.264 | retorno medio -41659.9 | premio final  -188.4 | quemado  18.45 ha | estados 420 |  2582 s
+[q] 1920/6000 eps=0.259 | retorno medio -33736.8 | premio final  -220.9 | quemado  12.75 ha | estados 425 |  2677 s
+[banco] q episodio 2016: quemado 7.15 ha, cobertura 0.657, estorbos 0.28
+[q] 2016/6000 eps=0.254 | retorno medio -46607.6 | premio final  -113.4 | quemado  16.77 ha | estados 429 |  2813 s
+[q] 2112/6000 eps=0.249 | retorno medio -17249.4 | premio final  -247.0 | quemado  15.68 ha | estados 434 |  2924 s
+[q] 2208/6000 eps=0.244 | retorno medio -158746.4 | premio final  -699.8 | quemado  15.67 ha | estados 435 |  3066 s
+[q] 2304/6000 eps=0.240 | retorno medio  -2494.7 | premio final  +127.3 | quemado  14.55 ha | estados 435 |  3190 s
+[q] 2400/6000 eps=0.235 | retorno medio  -9444.0 | premio final    +3.4 | quemado  16.03 ha | estados 438 |  3302 s
+[q] 2496/6000 eps=0.230 | retorno medio -15710.9 | premio final  -103.0 | quemado  15.44 ha | estados 440 |  3418 s
+[q] 2592/6000 eps=0.225 | retorno medio -32940.4 | premio final  -232.8 | quemado  14.98 ha | estados 441 |  3547 s
+[q] 2688/6000 eps=0.220 | retorno medio -33847.2 | premio final  -118.1 | quemado  14.00 ha | estados 442 |  3668 s
+[q] 2784/6000 eps=0.216 | retorno medio -76142.7 | premio final  -130.4 | quemado  18.48 ha | estados 443 |  3823 s
+[q] 2880/6000 eps=0.211 | retorno medio -30225.6 | premio final  -287.3 | quemado  15.05 ha | estados 445 |  3936 s
+[q] 2976/6000 eps=0.206 | retorno medio -156909.7 | premio final  -547.5 | quemado  17.41 ha | estados 449 |  4067 s
+[banco] q episodio 3072: quemado 7.23 ha, cobertura 0.653, estorbos 0.28
+[q] 3072/6000 eps=0.201 | retorno medio -42554.1 | premio final   +10.7 | quemado  15.80 ha | estados 449 |  4194 s
+[q] 3168/6000 eps=0.196 | retorno medio -29059.9 | premio final  -122.9 | quemado  15.53 ha | estados 449 |  4311 s
+[q] 3264/6000 eps=0.192 | retorno medio -12720.6 | premio final   -19.1 | quemado  15.90 ha | estados 450 |  4430 s
+[q] 3360/6000 eps=0.187 | retorno medio -45920.0 | premio final  -211.2 | quemado  17.64 ha | estados 452 |  4560 s
+[q] 3456/6000 eps=0.182 | retorno medio -60719.3 | premio final  -461.4 | quemado  17.36 ha | estados 452 |  4689 s
+[q] 3552/6000 eps=0.177 | retorno medio -48360.6 | premio final  -326.3 | quemado  15.08 ha | estados 453 |  4818 s
+[q] 3648/6000 eps=0.172 | retorno medio -36049.6 | premio final  -362.4 | quemado  15.65 ha | estados 453 |  4950 s
+[q] 3744/6000 eps=0.168 | retorno medio  -7989.1 | premio final   +69.2 | quemado  17.77 ha | estados 458 |  5105 s
+[q] 3840/6000 eps=0.163 | retorno medio -13983.1 | premio final  -102.5 | quemado  17.91 ha | estados 462 |  5252 s
+[q] 3936/6000 eps=0.158 | retorno medio -16828.3 | premio final   -49.0 | quemado  13.89 ha | estados 464 |  5377 s
+[banco] q episodio 4032: quemado 7.49 ha, cobertura 0.640, estorbos 0.28
+[q] 4032/6000 eps=0.153 | retorno medio   1485.9 | premio final  +153.6 | quemado  11.86 ha | estados 465 |  5494 s
+[q] 4128/6000 eps=0.148 | retorno medio -19473.7 | premio final  -120.7 | quemado  14.32 ha | estados 465 |  5604 s
+[q] 4224/6000 eps=0.144 | retorno medio -51097.8 | premio final  -369.2 | quemado  16.72 ha | estados 467 |  5741 s
+[q] 4320/6000 eps=0.139 | retorno medio -26599.7 | premio final  -131.8 | quemado  14.23 ha | estados 468 |  5869 s
+[q] 4416/6000 eps=0.134 | retorno medio -32643.3 | premio final  -145.6 | quemado  13.64 ha | estados 472 |  5993 s
+[q] 4512/6000 eps=0.129 | retorno medio -19039.5 | premio final   -62.1 | quemado  17.64 ha | estados 476 |  6137 s
+[q] 4608/6000 eps=0.124 | retorno medio -17496.4 | premio final   -46.7 | quemado  15.28 ha | estados 481 |  6266 s
+[q] 4704/6000 eps=0.120 | retorno medio -12114.1 | premio final   -48.9 | quemado  15.50 ha | estados 483 |  6384 s
+[q] 4800/6000 eps=0.115 | retorno medio -47366.4 | premio final   -62.7 | quemado  15.74 ha | estados 483 |  6508 s
+[q] 4896/6000 eps=0.110 | retorno medio -11358.8 | premio final  -132.5 | quemado  13.90 ha | estados 484 |  6611 s
+[q] 4992/6000 eps=0.105 | retorno medio  -5629.2 | premio final   -18.3 | quemado  15.17 ha | estados 486 |  6735 s
+[banco] q episodio 5088: quemado 6.93 ha, cobertura 0.667, estorbos 0.28
+[q] 5088/6000 eps=0.100 | retorno medio -17100.4 | premio final  -167.7 | quemado  18.44 ha | estados 488 |  6883 s
+[q] 5184/6000 eps=0.096 | retorno medio -15171.8 | premio final  -137.2 | quemado  17.83 ha | estados 489 |  7026 s
+[q] 5280/6000 eps=0.091 | retorno medio -16616.2 | premio final   +38.9 | quemado  17.73 ha | estados 490 |  7178 s
+[q] 5376/6000 eps=0.086 | retorno medio  12195.5 | premio final  +242.6 | quemado  14.26 ha | estados 491 |  7292 s
+[q] 5472/6000 eps=0.081 | retorno medio  -2459.2 | premio final   -21.9 | quemado  10.14 ha | estados 494 |  7387 s
+[q] 5568/6000 eps=0.076 | retorno medio -10612.0 | premio final  -135.7 | quemado  16.63 ha | estados 500 |  7511 s
+[q] 5664/6000 eps=0.072 | retorno medio  -3703.5 | premio final    +9.1 | quemado  15.29 ha | estados 502 |  7631 s
+[q] 5760/6000 eps=0.067 | retorno medio -20632.4 | premio final   -36.6 | quemado  13.43 ha | estados 504 |  7741 s
+[q] 5856/6000 eps=0.062 | retorno medio  -7521.6 | premio final   -68.2 | quemado  14.80 ha | estados 508 |  7860 s
+[q] 5952/6000 eps=0.057 | retorno medio   3632.9 | premio final   +62.8 | quemado  17.58 ha | estados 509 |  7978 s
+[banco] q episodio 6000: quemado 6.97 ha, cobertura 0.666, estorbos 0.22
+[q] 6000/6000 eps=0.052 | retorno medio  19010.6 | premio final  +466.8 | quemado  13.37 ha | estados 509 |  8051 s
+LISTO

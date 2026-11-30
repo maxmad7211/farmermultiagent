@@ -1,0 +1,22 @@
+actual − reglas (1440 pares): puntaje -10.510 ± 43.774 | area_quemada_ha -0.139 ± 0.241 | cobertura +0.004 ± 0.008 | T_h +0.289 ± 0.332
+q_ep4032 − actual (720 pares): puntaje -17.307 ± 80.259 | area_quemada_ha +0.003 ± 0.488 | cobertura +0.003 ± 0.012 | T_h +0.156 ± 0.569
+q_ep4032 − reglas (720 pares): puntaje -18.363 ± 66.490 | area_quemada_ha -0.132 ± 0.409 | cobertura +0.001 ± 0.007 | T_h +0.266 ± 0.493
+d_z2_n10 − actual (360 pares): puntaje -41.751 ± 72.920 | area_quemada_ha +0.129 ± 0.446 | cobertura +0.001 ± 0.017 | T_h +0.329 ± 0.463
+d_z2_n10 − reglas (360 pares): puntaje -3.076 ± 57.399 | area_quemada_ha +0.068 ± 0.332 | cobertura -0.006 ± 0.012 | T_h +0.052 ± 0.422
+juego_80ha, todas las semillas en que salió cada tabla:
+             puntaje  area_quemada_ha  cobertura     T_h
+tabla                                                  
+actual     -283.607           24.302      0.693  75.831
+d_z0p5_n10 -767.585           26.755      0.662  78.828
+d_z0p5_n30 -789.338           27.143      0.657  78.233
+d_z1_n10   -255.005           24.205      0.694  75.779
+d_z1_n30   -397.407           24.405      0.691  76.993
+d_z2_n10   -149.758           23.598      0.702  75.080
+d_z2_n30   -404.758           24.912      0.685  76.677
+d_z3_n10   -475.835           25.543      0.677  76.750
+d_z3_n30   -475.835           25.543      0.677  76.750
+q_ep3072   -339.382           24.098      0.695  77.510
+q_ep4032   -114.416           23.602      0.701  74.590
+q_ep5088   -356.005           25.387      0.679  75.794
+q_ep6000   -265.008           25.198      0.681  75.024
+reglas     -278.155           24.522      0.690  75.520

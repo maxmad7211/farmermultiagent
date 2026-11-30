@@ -1,0 +1,41 @@
+puntaje
+  actual       vs reglas     +38.6753 ±   82.5875
+  d_z2_n10     vs reglas      -3.0761 ±   57.3995
+  d_z2_n10     vs actual     -41.7514 ±   72.9196
+  q_ep4032     vs reglas      +0.0072 ±   79.5399
+  q_ep4032     vs actual     -38.6681 ±  112.4962
+area_quemada_ha
+  actual       vs reglas      -0.0619 ±    0.4581
+  d_z2_n10     vs reglas      +0.0676 ±    0.3321
+  d_z2_n10     vs actual      +0.1294 ±    0.4464
+  q_ep4032     vs reglas      -0.2965 ±    0.5180
+  q_ep4032     vs actual      -0.2347 ±    0.6883
+cobertura
+  actual       vs reglas      -0.0073 ±    0.0147
+  d_z2_n10     vs reglas      -0.0059 ±    0.0124
+  d_z2_n10     vs actual      +0.0014 ±    0.0168
+  q_ep4032     vs reglas      +0.0021 ±    0.0094
+  q_ep4032     vs actual      +0.0094 ±    0.0175
+T_h
+  actual       vs reglas      -0.2772 ±    0.5507
+  d_z2_n10     vs reglas      +0.0520 ±    0.4222
+  d_z2_n10     vs actual      +0.3293 ±    0.4629
+  q_ep4032     vs reglas      +0.3486 ±    0.5782
+  q_ep4032     vs actual      +0.6259 ±    0.7372
+medias (puntaje, quemado, cobertura, T_h, decisiones distintas a la regla):
+  reglas           204.0   14.99 0.6395   33.84  0/0
+  actual           242.7   14.92 0.6322   33.56  2287/16250
+  d_z2_n10         201.0   15.05 0.6336   33.89  3510/68850
+  q_ep4032         204.0   14.69 0.6416   34.18  768/66467
+por escenario, puntaje: reglas  actual  d_z2_n10  q_ep4032
+  azar_40ha        -3974.6    -3600.7    -3764.1    -4213.2
+  incendio_20ha      473.2      380.8      444.6      480.0
+  incendio_80ha     2934.3     2971.4     2972.5     3004.3
+  juego_80ha         238.1      303.3      105.2      423.0
+  rocas_20ha        1331.4     1331.4     1331.4     1331.4
+  todo_20ha          221.8       70.1      116.1      198.6
+violaciones reglas 0
+violaciones actual 0
+violaciones d_z2_n10 0
+violaciones q_ep4032 0
+LISTO

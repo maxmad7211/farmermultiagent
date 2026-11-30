@@ -1,0 +1,101 @@
+puntaje
+  actual       vs reglas     -17.3089 ±   84.7906
+  d_z0p5_n10   vs reglas     -64.1528 ±  111.9443
+  d_z0p5_n10   vs actual     -46.8439 ±  111.7659
+  d_z0p5_n30   vs reglas     -24.4808 ±  122.4604
+  d_z0p5_n30   vs actual      -7.1719 ±  110.3762
+  d_z1_n10     vs reglas     -13.0975 ±   95.7832
+  d_z1_n10     vs actual      +4.2114 ±  109.7527
+  d_z1_n30     vs reglas     -40.5331 ±   81.3324
+  d_z1_n30     vs actual     -23.2242 ±  102.6328
+  d_z2_n10     vs reglas      +1.5550 ±   69.5906
+  d_z2_n10     vs actual     +18.8639 ±   76.8603
+  d_z2_n30     vs reglas     -10.8706 ±   65.9192
+  d_z2_n30     vs actual      +6.4383 ±   81.4253
+  d_z3_n10     vs reglas      +0.0000 ±    0.0000
+  d_z3_n10     vs actual     +17.3089 ±   84.7906
+  d_z3_n30     vs reglas      +0.0000 ±    0.0000
+  d_z3_n30     vs actual     +17.3089 ±   84.7906
+area_quemada_ha
+  actual       vs reglas      -0.2789 ±    0.4146
+  d_z0p5_n10   vs reglas      +0.0315 ±    0.6632
+  d_z0p5_n10   vs actual      +0.3104 ±    0.6382
+  d_z0p5_n30   vs reglas      -0.0462 ±    0.6507
+  d_z0p5_n30   vs actual      +0.2327 ±    0.6275
+  d_z1_n10     vs reglas      -0.0493 ±    0.5814
+  d_z1_n10     vs actual      +0.2296 ±    0.5899
+  d_z1_n30     vs reglas      +0.0493 ±    0.5246
+  d_z1_n30     vs actual      +0.3282 ±    0.5755
+  d_z2_n10     vs reglas      +0.0967 ±    0.3830
+  d_z2_n10     vs actual      +0.3756 ±    0.4394
+  d_z2_n30     vs reglas      +0.0774 ±    0.3748
+  d_z2_n30     vs actual      +0.3563 ±    0.4422
+  d_z3_n10     vs reglas      +0.0000 ±    0.0000
+  d_z3_n10     vs actual      +0.2789 ±    0.4146
+  d_z3_n30     vs reglas      +0.0000 ±    0.0000
+  d_z3_n30     vs actual      +0.2789 ±    0.4146
+cobertura
+  actual       vs reglas      +0.0106 ±    0.0143
+  d_z0p5_n10   vs reglas      +0.0069 ±    0.0148
+  d_z0p5_n10   vs actual      -0.0037 ±    0.0177
+  d_z0p5_n30   vs reglas      +0.0108 ±    0.0147
+  d_z0p5_n30   vs actual      +0.0001 ±    0.0162
+  d_z1_n10     vs reglas      +0.0001 ±    0.0127
+  d_z1_n10     vs actual      -0.0105 ±    0.0147
+  d_z1_n30     vs reglas      -0.0015 ±    0.0113
+  d_z1_n30     vs actual      -0.0122 ±    0.0146
+  d_z2_n10     vs reglas      -0.0012 ±    0.0112
+  d_z2_n10     vs actual      -0.0118 ±    0.0131
+  d_z2_n30     vs reglas      -0.0004 ±    0.0106
+  d_z2_n30     vs actual      -0.0110 ±    0.0134
+  d_z3_n10     vs reglas      +0.0000 ±    0.0000
+  d_z3_n10     vs actual      -0.0106 ±    0.0143
+  d_z3_n30     vs reglas      +0.0000 ±    0.0000
+  d_z3_n30     vs actual      -0.0106 ±    0.0143
+T_h
+  actual       vs reglas      +0.5728 ±    0.7705
+  d_z0p5_n10   vs reglas      +0.7548 ±    0.8177
+  d_z0p5_n10   vs actual      +0.1820 ±    0.8415
+  d_z0p5_n30   vs reglas      +0.3210 ±    0.8886
+  d_z0p5_n30   vs actual      -0.2518 ±    0.8557
+  d_z1_n10     vs reglas      +0.1936 ±    0.6431
+  d_z1_n10     vs actual      -0.3792 ±    0.8527
+  d_z1_n30     vs reglas      +0.3610 ±    0.5186
+  d_z1_n30     vs actual      -0.2118 ±    0.8020
+  d_z2_n10     vs reglas      -0.1001 ±    0.4467
+  d_z2_n10     vs actual      -0.6729 ±    0.6833
+  d_z2_n30     vs reglas      +0.0479 ±    0.4087
+  d_z2_n30     vs actual      -0.5249 ±    0.7271
+  d_z3_n10     vs reglas      +0.0000 ±    0.0000
+  d_z3_n10     vs actual      -0.5728 ±    0.7705
+  d_z3_n30     vs reglas      +0.0000 ±    0.0000
+  d_z3_n30     vs actual      -0.5728 ±    0.7705
+medias (puntaje, quemado, cobertura, T_h, decisiones distintas a la regla):
+  reglas            72.9   15.16 0.6471   35.26  0/0
+  actual            55.6   14.88 0.6578   35.83  2108/14582
+  d_z0p5_n10         8.8   15.19 0.6541   36.01  1940/21300
+  d_z0p5_n30        48.5   15.11 0.6579   35.58  1413/37905
+  d_z1_n10          59.8   15.11 0.6473   35.45  3881/49718
+  d_z1_n30          32.4   15.21 0.6456   35.62  3540/59749
+  d_z2_n10          74.5   15.26 0.6460   35.16  3329/66704
+  d_z2_n30          62.1   15.24 0.6467   35.30  3073/66712
+  d_z3_n10          72.9   15.16 0.6471   35.26  0/67715
+  d_z3_n30          72.9   15.16 0.6471   35.26  0/67715
+por escenario, puntaje: reglas  actual  d_z0p5_n10  d_z0p5_n30  d_z1_n10  d_z1_n30  d_z2_n10  d_z2_n30  d_z3_n10  d_z3_n30
+  azar_40ha        -4304.4    -4468.5    -4445.8    -4233.7    -4420.4    -4417.5    -4221.4    -4318.5    -4304.4    -4304.4
+  incendio_20ha      566.8      564.6      611.5      639.1      502.1      530.0      547.4      556.8      566.8      566.8
+  incendio_80ha     3024.0     3083.6     2974.1     2997.1     2885.2     2857.4     2888.6     2898.9     3024.0     3024.0
+  juego_80ha        -475.8     -573.7     -767.6     -789.3     -255.0     -397.4     -404.8     -404.8     -475.8     -475.8
+  rocas_20ha        1330.1     1330.1     1330.1     1330.1     1330.1     1330.1     1330.1     1330.1     1330.1     1330.1
+  todo_20ha          296.9      397.7      350.3      347.5      317.1      291.9      307.0      309.9      296.9      296.9
+violaciones reglas 0
+violaciones actual 0
+violaciones d_z0p5_n10 0
+violaciones d_z0p5_n30 0
+violaciones d_z1_n10 0
+violaciones d_z1_n30 0
+violaciones d_z2_n10 0
+violaciones d_z2_n30 0
+violaciones d_z3_n10 0
+violaciones d_z3_n30 0
+LISTO

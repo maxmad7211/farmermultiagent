@@ -1,0 +1,31 @@
+puntaje
+  actual       vs reglas     -40.7881 ±   80.8285
+  q_ep4032     vs reglas     -36.7333 ±  106.6506
+  q_ep4032     vs actual      +4.0547 ±  114.6169
+area_quemada_ha
+  actual       vs reglas      -0.2081 ±    0.4512
+  q_ep4032     vs reglas      +0.0319 ±    0.6326
+  q_ep4032     vs actual      +0.2401 ±    0.6928
+cobertura
+  actual       vs reglas      +0.0043 ±    0.0162
+  q_ep4032     vs reglas      +0.0004 ±    0.0113
+  q_ep4032     vs actual      -0.0039 ±    0.0176
+T_h
+  actual       vs reglas      +0.4975 ±    0.6044
+  q_ep4032     vs reglas      +0.1827 ±    0.8000
+  q_ep4032     vs actual      -0.3148 ±    0.8658
+medias (puntaje, quemado, cobertura, T_h, decisiones distintas a la regla):
+  reglas            38.3   15.89 0.6280   34.70  0/0
+  actual            -2.5   15.68 0.6323   35.20  2273/16586
+  q_ep4032           1.5   15.92 0.6284   34.88  755/64241
+por escenario, puntaje: reglas  actual  q_ep4032
+  azar_40ha        -4198.6    -4590.0    -4313.1
+  incendio_20ha      485.9      519.9      471.7
+  incendio_80ha     2718.9     2738.8     2772.9
+  juego_80ha        -317.6     -196.4     -493.3
+  rocas_20ha        1327.0     1327.0     1327.0
+  todo_20ha          214.1      185.6      244.0
+violaciones reglas 0
+violaciones actual 0
+violaciones q_ep4032 0
+LISTO
