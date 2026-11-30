@@ -654,7 +654,7 @@ def _evaluar_uno(args):
                                      "colisiones", "intercambios", "entradas_prohibidas", "entradas_fuego",
                                      "reales_descartados", "reasignadas_ya_hechas", "W_espera_h", "q_decisiones",
                                      "q_aprendidas", "q_por_regla", "q_distintas_regla", "rocas_quitadas",
-                                     "celdas_rocas", "estorbos_emergencia", "costo_ha")}}
+                                     "celdas_rocas", "estorbos_emergencia", "costo_ha", "n_sembradas", "T_pasos")}}
 
 
 ESCENARIOS_EVAL = {
