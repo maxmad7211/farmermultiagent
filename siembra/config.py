@@ -36,7 +36,7 @@ DEFECTO_EVENTOS = {
 DEFECTO_APRENDIZAJE = {"activo": False, "modo": "usar", "tabla": "config/q_m3.json", "epsilon": 0.0, "guardar": "",
                        "decisiones": ["hilera", "paso", "pipas", "rocas"]}
 # "implemento" (cambiar de implemento cuando falta una labor) se puede prender en `decisiones`, pero por defecto usa la
-# regla: aprendida salió peor (docs/m3_qlearning.md) — con gamma 0.97 por paso solo ve ~30 pasos y cambiar cuesta al momento
+# regla: con la tabla v1 aprendida salió peor (docs/m3_qlearning.md); con la v2 del juego prenderla no cambió nada
 MODOS_APRENDIZAJE = ("usar", "explorar", "aprender")
 
 

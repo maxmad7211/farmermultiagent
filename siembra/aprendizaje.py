@@ -17,7 +17,10 @@ Decisiones que se aprenden (una tabla Q por decisión; todos los tractores compa
 
 Es Q-learning de semi-Markov: cada decisión acumula la recompensa descontada de los pasos que siguen hasta la
 siguiente decisión del mismo agente (o hasta que termina su efecto) y se actualiza con
-``Q(s,a) += alfa * (R + gamma^k * max Q(s',·) - Q(s,a))``.
+``Q(s,a) += alfa * (R + gamma^k * V(s') - Q(s,a))``. Las tablas nuevas ("v2", ver `V2`) promedian sin olvidar,
+saben qué tanto varía cada valor y solo se apartan de la regla cuando lo aprendido es mejor con confianza; V(s') es
+el valor de lo que de verdad harían. Las de antes ("v1") siguen funcionando igual: alfa mínimo 0.05, la acción de
+mayor Q y V(s') = max Q(s',·).
 
 Las reglas de seguridad de la propuesta no se aprenden: cada decisión solo escoge entre acciones seguras
 (máscara) y la capa reactiva del modelo sigue frenando cualquier entrada peligrosa. Un estado que la tabla
@@ -55,8 +58,27 @@ DESCRIPCION = {
     "rocas": "qué hace con una roca nueva",
     "implemento": "ya no queda nadie de una labor: si un tractor de la otra cambia de implemento ya",
 }
-# Pasos máximos que una decisión sigue acumulando recompensa si el agente no vuelve a decidir
+# Pasos máximos que una decisión sigue acumulando recompensa si el agente no vuelve a decidir (tablas "v1")
 HORIZONTE = {"hilera": 60, "paso": 25, "pipas": 60, "rocas": 400, "implemento": 200}
+
+# Cómo aprende la tabla (meta["metodo"]):
+# - "v1" (las tablas de antes, que no dicen su método): alfa con mínimo de 0.05 (en la práctica solo "recuerda" las
+#   últimas ~20 veces), escoge la acción de mayor Q aunque la diferencia sea ruido y el futuro es el máximo Q del
+#   siguiente estado (con ruido, el máximo sobrestima). Entrenar más ya no la mejoraba (docs/m3_qlearning.md).
+# - "v2": promedia sin olvidar (alfa = 1/n^omega, sin mínimo) y lleva la varianza de cada valor; solo se aparta de la
+#   regla cuando la acción aprendida es mejor con confianza (la diferencia menos `z` errores estándar sigue a favor, y
+#   las dos se probaron al menos `n_min` veces); el futuro es el valor de lo que de verdad haría en el siguiente estado.
+#   Ve más lejos: gamma por paso y horizontes de la tabla (las del coordinador acumulan hasta que se apaga el fuego o
+#   quitan la roca).
+V2 = {"gamma": 0.99, "z": 1.0, "n_min": 20, "omega": 0.7,
+      "horizontes": {"hilera": 60, "paso": 25, "pipas": 400, "rocas": 400, "implemento": 400}}
+
+# Partida como las del juego (servidor/agentes.py, AgenteCoordinador): 80 ha, eventos al azar (sobre todo rocas) y el
+# fuego del juego. Se entrena y se evalúa también con esto; una prueba revisa que siga igual que en el servidor.
+JUEGO = {"campo.hectareas": 80, "eventos.azar.activo": True, "eventos.azar.cada_pasos": 400,
+         "eventos.azar.peso_roca": 0.55, "eventos.azar.peso_incendio": 0.20, "eventos.azar.peso_avioneta": 0.09,
+         "eventos.azar.peso_falla": 0.10, "eventos.azar.peso_explosion": 0.06, "eventos.rocas.activo": False,
+         "eventos.incendio.prob_propagacion": 0.015}
 
 # Recompensas (en "celdas de trabajo"): una celda trabajada vale +1; un paso sin trabajar cuesta un poco;
 # una celda quemada o perdida cuesta 1; un tractor ocupado en una emergencia deja de sembrar.
@@ -107,12 +129,39 @@ def estado_implemento(falta, n_otro, disponible, restante):
 
 # ============================================================================ tabla Q
 class TablaQ:
-    """Valores Q por decisión: {decision: {estado: [Q por acción]}} y cuántas veces se probó cada acción."""
+    """Valores Q por decisión: {decision: {estado: [Q por acción]}}, cuántas veces se probó cada acción y (tablas
+    "v2") el promedio de los cuadrados de lo que se observó, para saber qué tanto varía cada valor."""
 
-    def __init__(self, q=None, n=None, meta=None):
+    def __init__(self, q=None, n=None, meta=None, m2=None):
         self.q = {d: dict((q or {}).get(d, {})) for d in ACCIONES}
         self.n = {d: dict((n or {}).get(d, {})) for d in ACCIONES}
+        self.m2 = {d: dict((m2 or {}).get(d, {})) for d in ACCIONES}
         self.meta = dict(meta or {})
+        self.meta.setdefault("metodo", "v2")   # una tabla nueva aprende con "v2"; las de disco sin método son "v1"
+
+    @property
+    def metodo(self):
+        return self.meta.get("metodo", "v2")
+
+    def _p(self, k):
+        v = self.meta.get(k)
+        return V2[k] if v is None else v
+
+    def gamma(self):
+        return float(self.meta.get("gamma", 0.97)) if self.metodo == "v1" else float(self._p("gamma"))
+
+    def horizonte(self, decision):
+        if self.metodo == "v1":
+            return HORIZONTE[decision]
+        return int((self.meta.get("horizontes") or {}).get(decision, V2["horizontes"][decision]))
+
+    def estado_dict(self):
+        """Lo que necesita un proceso de entrenamiento para usar la tabla."""
+        return {"q": self.q, "n": self.n, "m2": self.m2, "meta": self.meta}
+
+    @classmethod
+    def desde_dict(cls, d):
+        return cls(d["q"], d["n"], d.get("meta"), d.get("m2"))
 
     def valores(self, decision, estado):
         return self.q[decision].get(estado)
@@ -148,18 +197,75 @@ class TablaQ:
         q = self.q[decision].setdefault(s, [0.0] * k)
         n = self.n[decision].setdefault(s, [0] * k)
         n[a] += 1
-        alfa = max(0.05, 1.0 / n[a] ** 0.7)
+        if self.metodo == "v1":
+            alfa = max(0.05, 1.0 / n[a] ** 0.7)
+            q[a] += alfa * (objetivo - q[a])
+            return
+        alfa = 1.0 / n[a] ** float(self._p("omega"))
+        m2 = self.m2[decision].setdefault(s, [0.0] * k)
         q[a] += alfa * (objetivo - q[a])
+        m2[a] += alfa * (objetivo * objetivo - m2[a])
+
+    # ------------------------------------------------------------------ v2: escoger con confianza
+    def _n_efectivo(self, n):
+        """Cuántas observaciones "valen" en el promedio con alfa = 1/n^omega (las viejas pesan un poco menos)."""
+        alfa = 1.0 / n ** float(self._p("omega"))
+        return max(1.0, min(float(n), (2.0 - alfa) / alfa))
+
+    def _varianza(self, decision, estado, a):
+        m2 = self.m2[decision].get(estado)
+        if m2 is None:
+            return 0.0
+        q = self.q[decision][estado][a]
+        return max(0.0, m2[a] - q * q)
+
+    def elegir(self, decision, estado, permitidas, regla):
+        """Acción que se usa en `estado` y si salió de la tabla (True) o de la regla (False). "v1": la de mayor Q entre
+        las probadas. "v2": la regla, salvo que otra acción sea mejor con confianza (z errores estándar)."""
+        if self.metodo == "v1":
+            a = self.mejor(decision, estado, permitidas)
+            return (regla, False) if a is None else (a, True)
+        q, n = self.q[decision].get(estado), self.n[decision].get(estado)
+        n_min = int(self._p("n_min"))
+        if q is None or n[regla] < n_min:
+            return regla, False
+        z = float(self._p("z"))
+        var_r = self._varianza(decision, estado, regla) / self._n_efectivo(n[regla])
+        mejor, margen, comparo = regla, 0.0, False
+        for a in permitidas:
+            if a == regla or n[a] < n_min:
+                continue
+            comparo = True
+            ee = (self._varianza(decision, estado, a) / self._n_efectivo(n[a]) + var_r) ** 0.5
+            m = q[a] - q[regla] - z * ee
+            if m > margen:
+                mejor, margen = a, m
+        return mejor, comparo
+
+    def valor_politica(self, decision, estado, permitidas, regla):
+        """Q de la acción que de verdad se usaría en `estado` (0 si nunca se probó)."""
+        q, n = self.q[decision].get(estado), self.n[decision].get(estado)
+        if q is None:
+            return 0.0
+        permitidas = sorted(set(permitidas))
+        if regla not in permitidas:
+            regla = permitidas[0]
+        a, _ = self.elegir(decision, estado, permitidas, regla)
+        return q[a] if n[a] > 0 else 0.0
 
     def copia(self):
         return TablaQ({d: {s: list(v) for s, v in t.items()} for d, t in self.q.items()},
-                      {d: {s: list(v) for s, v in t.items()} for d, t in self.n.items()}, self.meta)
+                      {d: {s: list(v) for s, v in t.items()} for d, t in self.n.items()}, self.meta,
+                      {d: {s: list(v) for s, v in t.items()} for d, t in self.m2.items()})
 
     # ------------------------------------------------------------------ disco
     def a_dict(self):
-        return {"acciones": {d: list(a) for d, a in ACCIONES.items()}, "meta": self.meta,
-                "q": {d: {s: [round(x, 5) for x in v] for s, v in sorted(t.items())} for d, t in self.q.items()},
-                "n": {d: dict(sorted(t.items())) for d, t in self.n.items()}}
+        d = {"acciones": {d: list(a) for d, a in ACCIONES.items()}, "meta": self.meta,
+             "q": {d: {s: [round(x, 5) for x in v] for s, v in sorted(t.items())} for d, t in self.q.items()},
+             "n": {d: dict(sorted(t.items())) for d, t in self.n.items()}}
+        if self.metodo != "v1":
+            d["m2"] = {d: {s: [round(x, 4) for x in v] for s, v in sorted(t.items())} for d, t in self.m2.items()}
+        return d
 
     def guardar(self, ruta):
         ruta = Path(ruta)
@@ -177,7 +283,9 @@ class TablaQ:
         for dec, acc in (d.get("acciones") or {}).items():
             if dec in ACCIONES and tuple(acc) != ACCIONES[dec]:
                 raise ValueError(f"la tabla {ruta} tiene otras acciones para {dec}: {acc}")
-        return cls(d.get("q"), d.get("n"), d.get("meta"))
+        meta = dict(d.get("meta") or {})
+        meta.setdefault("metodo", "v1")   # las tablas de antes no decían su método
+        return cls(d.get("q"), d.get("n"), meta, d.get("m2"))
 
 
 _CACHE = {}
@@ -190,8 +298,23 @@ def tabla_en_juego(ruta_guardar, ruta_base):
     clave = str(Path(ruta_guardar).resolve())
     if clave not in _EN_JUEGO:
         guardada = Path(ruta_guardar)
-        _EN_JUEGO[clave] = TablaQ.cargar(guardada) if guardada.exists() else tabla_de_disco(ruta_base).copia()
+        base = tabla_de_disco(ruta_base)
+        tabla = TablaQ.cargar(guardada) if guardada.exists() else None
+        if tabla is not None and _firma(tabla) != _firma(base):
+            # Se cambió la tabla entrenada: el juego empieza de la nueva (lo que aprendió con la otra queda aparte)
+            try:
+                guardada.replace(guardada.with_name(guardada.stem + "_anterior" + guardada.suffix))
+            except OSError:
+                pass
+            tabla = None
+        _EN_JUEGO[clave] = tabla if tabla is not None else base.copia()
     return _EN_JUEGO[clave]
+
+
+def _firma(tabla):
+    """De qué tabla entrenada viene (la del juego guarda la misma meta que la entrenada de la que partió)."""
+    m = tabla.meta
+    return m.get("metodo"), m.get("episodios"), m.get("entrenada")
 
 
 def tabla_de_disco(ruta):
@@ -216,19 +339,22 @@ class Aprendiz:
       - ``aprender``: épsilon-greedy y actualiza la tabla en el momento (aprendizaje en línea).
     """
 
-    def __init__(self, tabla, modo="usar", epsilon=0.0, gamma=0.97, semilla=0, decisiones=None):
+    def __init__(self, tabla, modo="usar", epsilon=0.0, gamma=None, semilla=0, decisiones=None):
         self.tabla = tabla
         # decisiones que se toman con Q-learning; las demás, con la regla del M3 (no se registran)
         self.activas = set(decisiones if decisiones is not None else ACCIONES)
         self.modo = modo
         self.epsilon = float(epsilon)
-        self.gamma = float(gamma)
+        # gamma y horizontes son de la tabla (v1: 0.97 y HORIZONTE; v2: los de su meta)
+        self.gamma = float(gamma) if gamma is not None else tabla.gamma()
+        self.horizonte = {d: tabla.horizonte(d) for d in ACCIONES}
         self.rng = random.Random(semilla * 104729 + 17)   # propio: no toca los números del modelo
         self.pendientes = {}     # (agente, clave) -> decisión abierta
-        self.transiciones = []   # (decision, s, a, R, descuento, s2, permitidas2, terminal)
+        self.transiciones = []   # (decision, s, a, R, descuento, s2, permitidas2, terminal, regla2)
         self.decisiones = []     # para el registro y para Unity: dicts con t, agente, decision, accion...
         self.cuenta = {d: [0] * len(a) for d, a in ACCIONES.items()}
         self.origen = {"aprendido": 0, "regla": 0, "explora": 0}
+        self.distintas = 0       # decisiones (sin explorar) en las que la tabla escogió algo distinto de la regla
 
     # ------------------------------------------------------------------ decidir
     def decidir(self, t, agente, decision, estado, permitidas, regla, clave=None, texto=""):
@@ -239,16 +365,15 @@ class Aprendiz:
             regla = permitidas[0]
         if decision not in self.activas:
             return regla
-        self._cerrar(agente, clave, estado, permitidas, terminal=False)
+        self._cerrar(agente, clave, estado, permitidas, terminal=False, regla=regla)
         explora = self.modo in ("explorar", "aprender") and self.rng.random() < self.epsilon
         if explora:
             a, origen = self.rng.choice(permitidas), "explora"
         else:
-            a = self.tabla.mejor(decision, estado, permitidas)
-            origen = "aprendido"
-            if a is None:
-                a, origen = regla, "regla"
+            a, de_tabla = self.tabla.elegir(decision, estado, permitidas, regla)
+            origen = "aprendido" if de_tabla else "regla"
         self.origen[origen] += 1
+        self.distintas += int(origen == "aprendido" and a != regla)
         self.cuenta[decision][a] += 1
         self.pendientes[(agente, clave)] = {"decision": decision, "s": estado, "a": a, "R": 0.0, "k": 0,
                                             "t0": int(t)}
@@ -266,7 +391,7 @@ class Aprendiz:
                 continue
             p["R"] += (self.gamma ** p["k"]) * r
             p["k"] += 1
-            if p["k"] >= HORIZONTE[p["decision"]]:
+            if p["k"] >= self.horizonte[p["decision"]]:
                 self._cerrar(ag, cl, None, None, terminal=True)
 
     def terminar(self, agente, clave):
@@ -277,12 +402,12 @@ class Aprendiz:
         for ag, cl in list(self.pendientes):
             self._cerrar(ag, cl, None, None, terminal=True)
 
-    def _cerrar(self, agente, clave, s2, permitidas2, terminal):
+    def _cerrar(self, agente, clave, s2, permitidas2, terminal, regla=None):
         p = self.pendientes.pop((agente, clave), None)
         if p is None:
             return
         desc = self.gamma ** p["k"]
-        tr = (p["decision"], p["s"], p["a"], p["R"], desc, s2, permitidas2, terminal)
+        tr = (p["decision"], p["s"], p["a"], p["R"], desc, s2, permitidas2, terminal, regla)
         if self.modo == "explorar":
             self.transiciones.append(tr)
         elif self.modo == "aprender":
@@ -292,7 +417,7 @@ class Aprendiz:
     def resumen(self):
         out = {"q_decisiones": len(self.decisiones),
                "q_aprendidas": self.origen["aprendido"], "q_por_regla": self.origen["regla"],
-               "q_exploradas": self.origen["explora"]}
+               "q_exploradas": self.origen["explora"], "q_distintas_regla": self.distintas}
         for d, acc in ACCIONES.items():
             for i, a in enumerate(acc):
                 out[f"q_{d}_{a}"] = self.cuenta[d][i]
@@ -300,8 +425,17 @@ class Aprendiz:
 
 
 def aplicar_transicion(tabla, tr):
-    decision, s, a, R, desc, s2, perm2, terminal = tr
-    futuro = 0.0 if terminal or s2 is None else tabla.max_q(decision, s2, perm2 or range(len(ACCIONES[decision])))
+    """v1: el futuro es el mayor Q del siguiente estado. v2: el Q de lo que de verdad haría ahí (con la regla del
+    siguiente estado y la misma confianza con la que decide), que no sobrestima por el ruido."""
+    decision, s, a, R, desc, s2, perm2, terminal = tr[:8]
+    regla2 = tr[8] if len(tr) > 8 else None
+    perm2 = list(perm2) if perm2 else list(range(len(ACCIONES[decision])))
+    if terminal or s2 is None:
+        futuro = 0.0
+    elif tabla.metodo == "v1" or regla2 is None:
+        futuro = tabla.max_q(decision, s2, perm2)
+    else:
+        futuro = tabla.valor_politica(decision, s2, perm2, regla2)
     tabla.actualizar(decision, s, a, R + desc * futuro)
 
 
@@ -310,6 +444,9 @@ def _episodio_aleatorio(rng):
     """Configuración de un episodio de entrenamiento: tamaño, flota y eventos al azar."""
     ha = rng.choices((5, 10, 20, 40, 80), weights=(2, 3, 3, 3, 3))[0]
     n = rng.choice((2, 3, 4))
+    if rng.random() < 0.2:
+        # Como una partida del juego
+        return {**JUEGO, "flota.n_tractores": n, "mecanismo": "M3", "semilla": rng.randrange(1_000_000)}
     cambios = {"campo.hectareas": ha, "flota.n_tractores": n, "mecanismo": "M3",
                "semilla": rng.randrange(1_000_000),
                "comunicacion.perdida_mensajes": rng.choice((0.0, 0.0, 0.1)),
@@ -339,9 +476,10 @@ def _correr_episodio(args):
     cambios, q_dict, epsilon = args
     from .config import aplicar, cargar_config
     from .modelo import simular
-    tabla = TablaQ(q_dict["q"], q_dict["n"])
+    tabla = TablaQ.desde_dict(q_dict)
+    extra = {"aprendizaje.decisiones": list(ACCIONES)} if tabla.metodo != "v1" else {}   # v2 practica las cinco
     cfg = aplicar(cargar_config(), {**cambios, "aprendizaje.activo": True, "aprendizaje.modo": "explorar",
-                                    "aprendizaje.epsilon": epsilon})
+                                    "aprendizaje.epsilon": epsilon, **extra})
     inicio = time.perf_counter()
     res = simular(cfg, tabla_q=tabla, devolver_aprendiz=True)
     r = res["resumen"]
@@ -375,24 +513,30 @@ def _correr_banco(args):
     if q_dict is not None:
         c.update({"aprendizaje.activo": True, "aprendizaje.modo": "usar"})
     cfg = aplicar(cargar_config(), c)
-    r = simular(cfg, tabla_q=TablaQ(q_dict["q"], q_dict["n"]) if q_dict is not None else None)["resumen"]
+    r = simular(cfg, tabla_q=TablaQ.desde_dict(q_dict) if q_dict is not None else None)["resumen"]
     return {"area_quemada_ha": r["area_quemada_ha"], "cobertura": r["cobertura"], "T_h": r["T_h"],
             "estorbos_emergencia": r["estorbos_emergencia"], "costo_ha": r.get("costo_ha", 0.0)}
 
 
 def entrenar(episodios=3000, nucleos=None, semilla=0, salida=TABLA_DEFECTO, eps0=0.35, eps1=0.05,
-             bloque=None, tabla=None, verbose=True, curva=None, evaluar_cada=0):
+             bloque=None, tabla=None, verbose=True, curva=None, evaluar_cada=0, meta=None, guardar_cada=0):
     """Entrena la tabla con episodios al azar en paralelo (cada bloque usa la tabla del bloque anterior).
 
     Con `evaluar_cada` > 0, cada tantos episodios evalúa la tabla sin explorar en el banco fijo `BANCO` (y las
     reglas una vez, al principio) y lo escribe junto a la curva como `<curva>_banco.csv`: esa es la curva de
-    aprendizaje que se puede comparar (el retorno de los episodios depende de qué campo tocó al azar)."""
+    aprendizaje que se puede comparar (el retorno de los episodios depende de qué campo tocó al azar).
+
+    Una tabla nueva aprende con "v2"; `meta` cambia sus parámetros (gamma, horizontes, z, n_min, omega). Con
+    `guardar_cada` > 0 guarda además una copia cada tantos episodios (`<salida>_ep<n>.json`) para escoger después
+    la mejor con corridas aparte."""
     from concurrent.futures import ProcessPoolExecutor
     import os
     nucleos = nucleos or max(1, (os.cpu_count() or 2) - 1)
     bloque = bloque or nucleos * 2
     rng = random.Random(semilla)
-    tabla = tabla or TablaQ()
+    tabla = tabla or TablaQ(meta=meta)
+    base_episodios = int(tabla.meta.get("episodios", 0) or 0)
+    siguiente_copia = guardar_cada
     filas = []
     banco = []
     hechos = 0
@@ -408,16 +552,27 @@ def entrenar(episodios=3000, nucleos=None, semilla=0, salida=TABLA_DEFECTO, eps0
             print(f"[banco] {nombre} episodio {episodio}: quemado {fila['area_quemada_ha']:.2f} ha, "
                   f"cobertura {fila['cobertura']:.3f}, estorbos {fila['estorbos_emergencia']:.2f}", flush=True)
 
+    def sellar(n):
+        tabla.meta.update({"episodios": base_episodios + n, "semilla": semilla,
+                           "entrenada": time.strftime("%Y-%m-%d %H:%M"), "gamma": tabla.gamma(),
+                           "recompensas": {"paso": R_PASO, "estorbo_emergencia": R_ESTORBO_EMERGENCIA,
+                                           "quemada": R_QUEMADA, "tractor_emergencia": R_TRACTOR_EMERGENCIA,
+                                           "roca_celda": R_ROCA_CELDA}})
+        if tabla.metodo != "v1":
+            tabla.meta["horizontes"] = {d: tabla.horizonte(d) for d in ACCIONES}
+            for k_ in ("z", "n_min", "omega"):
+                tabla.meta[k_] = tabla._p(k_)
+
     with ProcessPoolExecutor(max_workers=nucleos) as ex:
         if evaluar_cada:
             evaluar_banco(ex, 0, None, "reglas")
-            evaluar_banco(ex, 0, {"q": tabla.q, "n": tabla.n}, "q")
+            evaluar_banco(ex, 0, tabla.estado_dict(), "q")
         siguiente_banco = evaluar_cada
         while hechos < episodios:
             k = min(bloque, episodios - hechos)
             frac = hechos / max(1, episodios - 1)
             eps = eps0 + (eps1 - eps0) * frac
-            q_dict = {"q": tabla.q, "n": tabla.n}
+            q_dict = tabla.estado_dict()
             tareas = [(_episodio_aleatorio(rng), q_dict, eps) for _ in range(k)]
             for res in ex.map(_correr_episodio, tareas):
                 for tr in res["transiciones"]:
@@ -429,19 +584,20 @@ def entrenar(episodios=3000, nucleos=None, semilla=0, salida=TABLA_DEFECTO, eps0
                               "incendio": bool(res["cambios"].get("eventos.incendio.activo")),
                               "rocas": bool(res["cambios"].get("eventos.rocas.activo"))})
             if evaluar_cada and (hechos >= siguiente_banco or hechos == episodios):
-                evaluar_banco(ex, hechos, {"q": tabla.q, "n": tabla.n}, "q")
+                evaluar_banco(ex, hechos, tabla.estado_dict(), "q")
                 siguiente_banco += evaluar_cada
+            if guardar_cada and salida and hechos >= siguiente_copia:
+                sellar(hechos)
+                ruta = Path(salida)
+                tabla.guardar(ruta.with_name(f"{ruta.stem}_ep{base_episodios + hechos}{ruta.suffix}"))
+                siguiente_copia += guardar_cada
             if verbose:
                 ult = filas[-k:]
                 print(f"[q] {hechos}/{episodios} eps={eps:.3f} | retorno medio {sum(f['retorno'] for f in ult) / k:8.1f}"
                       f" | quemado {sum(f['area_quemada_ha'] for f in ult) / k:6.2f} ha"
                       f" | estados {sum(len(t) for t in tabla.q.values())}"
                       f" | {time.perf_counter() - inicio:5.0f} s", flush=True)
-    tabla.meta = {"episodios": episodios + int(tabla.meta.get("episodios", 0)), "semilla": semilla,
-                  "entrenada": time.strftime("%Y-%m-%d %H:%M"), "gamma": 0.97,
-                  "recompensas": {"paso": R_PASO, "estorbo_emergencia": R_ESTORBO_EMERGENCIA,
-                                  "quemada": R_QUEMADA, "tractor_emergencia": R_TRACTOR_EMERGENCIA,
-                                  "roca_celda": R_ROCA_CELDA}}
+    sellar(hechos)
     if salida:
         tabla.guardar(salida)
     if curva:
@@ -455,18 +611,19 @@ def entrenar(episodios=3000, nucleos=None, semilla=0, salida=TABLA_DEFECTO, eps0
 
 # ============================================================================ evaluación
 def _evaluar_uno(args):
-    cambios, usar_q, ruta = args
+    cambios, usar_q, ruta = args[:3]
+    extra = args[3] if len(args) > 3 and usar_q else {}
     from .config import aplicar, cargar_config
     from .modelo import simular
     cfg = aplicar(cargar_config(), {**cambios, "aprendizaje.activo": bool(usar_q), "aprendizaje.modo": "usar",
-                                    "aprendizaje.tabla": str(ruta)})
+                                    "aprendizaje.tabla": str(ruta), **(extra or {})})
     r = simular(cfg)["resumen"]
     return {**{k: v for k, v in cambios.items() if not k.startswith("mecanismo")}, "q": bool(usar_q),
             **{k: r.get(k) for k in ("area_quemada_ha", "area_perdida_ha", "cobertura", "T_h", "estancado",
                                      "colisiones", "intercambios", "entradas_prohibidas", "entradas_fuego",
                                      "reales_descartados", "reasignadas_ya_hechas", "W_espera_h", "q_decisiones",
-                                     "q_aprendidas", "q_por_regla", "rocas_quitadas", "celdas_rocas",
-                                     "estorbos_emergencia", "costo_ha")}}
+                                     "q_aprendidas", "q_por_regla", "q_distintas_regla", "rocas_quitadas",
+                                     "celdas_rocas", "estorbos_emergencia", "costo_ha")}}
 
 
 ESCENARIOS_EVAL = {
@@ -476,14 +633,18 @@ ESCENARIOS_EVAL = {
     "todo_20ha": {"campo.hectareas": 20, "eventos.incendio.activo": True, "eventos.rocas.activo": True,
                   "eventos.obstaculo_nuevo.activo": True, "falla.activa": True,
                   "comunicacion.perdida_mensajes": 0.1},
-    # Como el juego cuando nadie está conectado: eventos al azar (y más explosiones: tractores perdidos)
+    # Prueba de estrés: eventos al azar seguidos y muchas explosiones (tractores perdidos)
     "azar_40ha": {"campo.hectareas": 40, "eventos.azar.activo": True, "eventos.azar.peso_explosion": 0.2},
+    # Una partida como las del juego
+    "juego_80ha": dict(JUEGO),
 }
 
 
-def evaluar(semillas=10, nucleos=None, ruta=TABLA_DEFECTO, flotas=(2, 3, 4), escenarios=None, salida=None):
+def evaluar(semillas=10, nucleos=None, ruta=TABLA_DEFECTO, flotas=(2, 3, 4), escenarios=None, salida=None,
+            semilla0=9000, con_reglas=True, extra=None):
     """M3 con reglas contra M3 con Q-learning en los mismos escenarios y semillas (semillas nuevas: 9000+, que el
-    entrenamiento no usó)."""
+    entrenamiento no usó; para escoger entre tablas se usan otras, 8500+, y las 9000+ quedan para la prueba final).
+    `extra` se aplica solo a las corridas con Q (por ejemplo, otras `aprendizaje.decisiones`)."""
     from concurrent.futures import ProcessPoolExecutor
     import os
     import pandas as pd
@@ -492,9 +653,9 @@ def evaluar(semillas=10, nucleos=None, ruta=TABLA_DEFECTO, flotas=(2, 3, 4), esc
     for nombre, cambios in (escenarios or ESCENARIOS_EVAL).items():
         for n in flotas:
             for s in range(semillas):
-                c = {**cambios, "flota.n_tractores": n, "mecanismo": "M3", "semilla": 9000 + s}
-                for usar_q in (False, True):
-                    tareas.append((c, usar_q, str(ruta)))
+                c = {**cambios, "flota.n_tractores": n, "mecanismo": "M3", "semilla": semilla0 + s}
+                for usar_q in ((False, True) if con_reglas else (True,)):
+                    tareas.append((c, usar_q, str(ruta), extra or {}))
                     nombres.append(nombre)
     with ProcessPoolExecutor(max_workers=nucleos) as ex:
         filas = list(ex.map(_evaluar_uno, tareas))
@@ -618,8 +779,12 @@ def main(argv=None):
     e.add_argument("--continuar", action="store_true", help="parte de la tabla que ya está en --salida")
     e.add_argument("--curva", default=str(RAIZ / "resultados" / "q_m3_aprendizaje.csv"))
     e.add_argument("--evaluar-cada", type=int, default=250, help="episodios entre evaluaciones en el banco fijo (0 = no)")
+    e.add_argument("--guardar-cada", type=int, default=0,
+                   help="guarda una copia cada tantos episodios (<salida>_ep<n>.json) para escoger la mejor (0 = no)")
     v = sub.add_parser("evaluar", help="M3 con reglas contra M3 con Q-learning")
     v.add_argument("--semillas", type=int, default=10)
+    v.add_argument("--semilla0", type=int, default=9000,
+                   help="primera semilla (9000 = prueba final; 8500 = validación para escoger entre tablas)")
     v.add_argument("--nucleos", type=int, default=None)
     v.add_argument("--tabla", default=str(TABLA_DEFECTO))
     v.add_argument("--salida", default=str(RAIZ / "resultados" / "q_m3_evaluacion.csv"))
@@ -627,10 +792,10 @@ def main(argv=None):
     if args.cmd == "entrenar":
         base = TablaQ.cargar(args.salida) if args.continuar else None
         entrenar(args.episodios, args.nucleos, args.semilla, args.salida, tabla=base, curva=args.curva,
-                 evaluar_cada=args.evaluar_cada)
+                 evaluar_cada=args.evaluar_cada, guardar_cada=args.guardar_cada)
         print(f"tabla en {args.salida}")
     else:
-        df = evaluar(args.semillas, args.nucleos, args.tabla, salida=args.salida)
+        df = evaluar(args.semillas, args.nucleos, args.tabla, salida=args.salida, semilla0=args.semilla0)
         cols = ["area_quemada_ha", "cobertura", "T_h", "W_espera_h", "estorbos_emergencia", "colisiones",
                 "entradas_prohibidas", "entradas_fuego", "estancado"]
         print(df.groupby(["escenario", "flota.n_tractores", "q"])[cols].mean().round(3).to_string())

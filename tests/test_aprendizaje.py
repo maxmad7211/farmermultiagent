@@ -109,12 +109,105 @@ def test_recompensa_semi_markov_descontada():
     ap.recompensa("T1", 1.0)
     ap.decidir(2, "T1", "hilera", "s1", [0, 2], regla=2)
     ap.fin_episodio()
-    (d1, s1, a1, R1, desc1, s2, perm2, term1), (_d2, _s, a2, R2, _desc2, _s3, _p, term2) = ap.transiciones
-    assert (s1, a1, s2, perm2, term1) == ("s0", 0, "s1", [0, 2], False)
+    (d1, s1, a1, R1, desc1, s2, perm2, term1, regla2), (_d2, _s, a2, R2, _desc2, _s3, _p, term2, _r) = \
+        ap.transiciones
+    assert (s1, a1, s2, perm2, term1, regla2) == ("s0", 0, "s1", [0, 2], False, 2)
     assert R1 == pytest.approx(1.0 + 0.5) and desc1 == pytest.approx(0.25)
     assert (a2, R2, term2) == (2, 0.0, True)
     aplicar_transicion(t, ap.transiciones[0])
     assert t.valores("hilera", "s0")[0] == pytest.approx(1.5)
+
+
+# ------------------------------------------------------------------ método v2 (promedia y escoge con confianza)
+def _v2_con(valores_por_accion, decision="paso", s="p|pipa|d0|s1|b1|trabajando", **meta):
+    t = TablaQ(meta=meta)
+    for a, valores in valores_por_accion.items():
+        for v in valores:
+            t.actualizar(decision, s, a, v)
+    return t, decision, s
+
+
+def test_v2_promedia_sin_olvidar():
+    t, d, s = _v2_con({0: [10.0] * 200 + [0.0] * 20}, omega=1.0)
+    # con alfa = 1/n es el promedio de todo (v1, con alfa mínimo 0.05, ya andaría cerca de 6.4)
+    assert t.valores(d, s)[0] == pytest.approx(200 * 10.0 / 220)
+    assert t._varianza(d, s, 0) == pytest.approx(200 * 100.0 / 220 - (2000 / 220) ** 2, rel=1e-6)
+
+
+def test_v2_solo_se_aparta_de_la_regla_con_confianza():
+    ruido = lambda m, n: [m - 10.0, m + 10.0] * (n // 2)   # media m, desviación 10
+    # la otra acción sale apenas mejor pero con mucho ruido: se queda la regla
+    t, d, s = _v2_con({0: ruido(0.0, 40), 1: ruido(1.0, 40)})
+    assert t.elegir(d, s, [0, 1], regla=0) == (0, True)
+    # con z = 0 basta con que el promedio sea mayor
+    t, d, s = _v2_con({0: ruido(0.0, 40), 1: ruido(1.0, 40)}, z=0.0)
+    assert t.elegir(d, s, [0, 1], regla=0) == (1, True)
+    # claramente mejor y con muchas pruebas: se aparta
+    t, d, s = _v2_con({0: ruido(0.0, 400), 1: ruido(5.0, 400)})
+    assert t.elegir(d, s, [0, 1], regla=0) == (1, True)
+    # pocas pruebas de la otra acción (menos de n_min): la regla, sin compararlas
+    t, d, s = _v2_con({0: ruido(0.0, 400), 1: ruido(50.0, 6)})
+    assert t.elegir(d, s, [0, 1], regla=0) == (0, False)
+
+
+def test_v2_el_futuro_es_lo_que_haria_no_el_maximo():
+    t = TablaQ(meta={"n_min": 1})
+    s2 = "p|grua|d1|s1|b0|libre"
+    t.actualizar("paso", s2, 0, 1.0)
+    for v in (40.0, -30.0, 40.0):
+        t.actualizar("paso", s2, 1, v)   # Q mayor que la regla, pero con tanto ruido que no se usaría
+    assert t.valores("paso", s2)[1] > t.valores("paso", s2)[0] and t.elegir("paso", s2, [0, 1], 0) == (0, True)
+    aplicar_transicion(t, ("paso", "s", 0, 2.0, 0.5, s2, [0, 1], False, 0))
+    assert t.valores("paso", "s")[0] == pytest.approx(2.0 + 0.5 * 1.0)   # v1 habría usado el máximo (~16.9)
+
+
+def test_tablas_viejas_siguen_igual_y_las_nuevas_guardan_su_metodo(tmp_path):
+    vieja = tmp_path / "vieja.json"
+    vieja.write_text(json.dumps({"meta": {"episodios": 10, "gamma": 0.97},
+                                 "q": {"paso": {"s": [1.0, 2.0]}}, "n": {"paso": {"s": [3, 1]}}}), encoding="utf-8")
+    v1 = TablaQ.cargar(vieja)
+    assert v1.metodo == "v1" and v1.gamma() == 0.97 and v1.horizonte("pipas") == 60
+    assert v1.elegir("paso", "s", [0, 1], regla=0) == (1, True)   # la de mayor Q, como antes
+    v1.actualizar("paso", "s", 1, 2.0)
+    assert v1.valores("paso", "s")[1] == pytest.approx(2.0) and "m2" not in v1.a_dict()
+    nueva, d, s = _v2_con({0: [1.0, 3.0]})
+    nueva.guardar(tmp_path / "nueva.json")
+    u = TablaQ.cargar(tmp_path / "nueva.json")
+    assert u.metodo == "v2" and u.gamma() == 0.99 and u.horizonte("pipas") == 400
+    assert u.valores(d, s)[0] == pytest.approx(nueva.valores(d, s)[0], abs=1e-4)
+    assert u._varianza(d, s, 0) == pytest.approx(nueva._varianza(d, s, 0), abs=1e-3)
+    ap = Aprendiz(u)
+    assert ap.gamma == 0.99 and ap.horizonte["pipas"] == 400
+
+
+def test_el_juego_empieza_de_nuevo_si_cambia_la_tabla_entrenada(tmp_path):
+    from siembra import aprendizaje
+    base, juego = tmp_path / "base.json", tmp_path / "juego.json"
+    vieja = TablaQ(meta={"episodios": 10, "entrenada": "antes"})
+    vieja.actualizar("paso", "s", 0, 1.0)
+    vieja.guardar(base)
+    aprendizaje._EN_JUEGO.clear()
+    t = aprendizaje.tabla_en_juego(juego, base)
+    t.actualizar("paso", "s", 0, 5.0)
+    t.guardar(juego)
+    aprendizaje._EN_JUEGO.clear()
+    assert aprendizaje.tabla_en_juego(juego, base).visitas("paso", "s") == [2, 0]   # sigue con lo suyo
+    nueva = TablaQ(meta={"episodios": 20, "entrenada": "despues"})
+    nueva.guardar(base)
+    aprendizaje._EN_JUEGO.clear()
+    aprendizaje._CACHE.clear()
+    t = aprendizaje.tabla_en_juego(juego, base)
+    assert t.meta["entrenada"] == "despues" and t.visitas("paso", "s") is None
+    assert (tmp_path / "juego_anterior.json").exists()
+    aprendizaje._EN_JUEGO.clear()
+
+
+def test_la_partida_del_juego_es_la_del_servidor():
+    from servidor.agentes import AgenteCoordinador
+    from siembra.aprendizaje import JUEGO
+    extra = AgenteCoordinador.cambios_extra
+    assert all(extra[k] == v for k, v in JUEGO.items() if k != "campo.hectareas")
+    assert JUEGO["campo.hectareas"] == 80
 
 
 def test_aprender_en_linea_actualiza_la_tabla():
@@ -133,7 +226,7 @@ def test_rocas_salen_y_la_grua_las_quita_si_lo_aprendio():
     for tam, p, d, l, g in itertools.product((1, 3, 6), (0, 2, 5, 9), (10, 40, 80), (0, 1, 2), (0, 1)):
         s = estado_rocas(tam, p, d, l, g)
         t.q["rocas"][s] = [0.0, 10.0]
-        t.n["rocas"][s] = [1, 1]
+        t.n["rocas"][s] = [100, 100]   # v2: con pocas pruebas no se aparta de la regla
     cfg = cfg_m3(eventos__rocas__activo=True, eventos__rocas__cada_pasos=60, aprendizaje__activo=True,
                  flota__n_tractores=3, semilla=2)
     res = simular(cfg, tabla_q=t)

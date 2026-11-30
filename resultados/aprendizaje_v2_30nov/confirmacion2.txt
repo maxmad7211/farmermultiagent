@@ -1,0 +1,31 @@
+area_quemada_ha
+  6500      vs reglas    +0.7208 ±    0.5805 (n=360)
+  B_ep5000  vs reglas    +0.6825 ±    0.4958 (n=360)
+  B_ep5000  vs 6500      -0.0383 ±    0.5710 (n=360)
+cobertura
+  6500      vs reglas    -0.0260 ±    0.0200 (n=360)
+  B_ep5000  vs reglas    -0.0249 ±    0.0194 (n=360)
+  B_ep5000  vs 6500      +0.0012 ±    0.0162 (n=360)
+costo_ha
+  6500      vs reglas +1286.0076 ±  975.5695 (n=360)
+  B_ep5000  vs reglas +1220.1922 ±  948.1638 (n=360)
+  B_ep5000  vs 6500     -65.8154 ±  792.1801 (n=360)
+T_h
+  6500      vs reglas    +1.5771 ±    0.8815 (n=360)
+  B_ep5000  vs reglas    +0.1147 ±    0.5265 (n=360)
+  B_ep5000  vs 6500      -1.4624 ±    0.8853 (n=360)
+medias:
+  reglas    quemado  14.41  cobertura 0.6496
+  6500      quemado  15.13  cobertura 0.6236
+  B_ep5000  quemado  15.09  cobertura 0.6248
+por escenario, quemado (ha): reglas  6500  B_ep5000
+  azar_40ha       31.59   32.79   32.26
+  incendio_20ha    6.42    8.61    8.57
+  incendio_80ha   17.92   18.36   17.63
+  juego_80ha      21.43   21.74   22.71
+  rocas_20ha       0.00    0.00    0.00
+  todo_20ha        9.10    9.27    9.38
+violaciones reglas 0
+violaciones 6500 0
+violaciones B_ep5000 0
+LISTO

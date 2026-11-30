@@ -44,6 +44,8 @@ En "celdas de trabajo": una celda trabajada vale +1.
 Es Q-learning de semi-Markov: una decisión junta la recompensa descontada (γ = 0.97) de los pasos que siguen hasta la
 siguiente decisión del mismo agente (o hasta que la decisión surte todo su efecto: se apagó el fuego, se quitó la
 roca, o pasa su horizonte), y se actualiza `Q(s,a) += α (R + γ^k max Q(s',·) − Q(s,a))` con α = max(0.05, 1/n^0.7).
+Así aprenden las tablas **v1** (hasta la de 6500 episodios). Desde el 30/11 la tabla del juego es **v2**, que aprende
+distinto (ver "Aprendizaje v2"); una tabla guarda su método en `meta.metodo` y las v1 se siguen usando igual que antes.
 
 ## Seguridad
 
@@ -91,7 +93,8 @@ mejor el resto del entrenamiento:
 
 Oscila porque cada punto son 15 corridas con fuego (muy variables) y épsilon sigue explorando.
 
-**Tabla final** (`config/q_m3.json`, 6500 episodios: 4000 con el diseño anterior de pipas y 2500 con el actual).
+**Tabla final v1** (6500 episodios: 4000 con el diseño anterior de pipas y 2500 con el actual; fue
+`config/q_m3.json` hasta el 30/11, ahora en `resultados/aprendizaje_v2_30nov/q_m3_6500_v1.json`).
 Comparada contra la tabla desde cero en 240 corridas que ninguna vio (semillas 9000+), fue la mejor, así que es la que
 se usa (la desde cero mejoraba más en su banco de 20–40 ha, pero en 80 ha quemaba 15.2 ha contra 11.8 de las reglas).
 
@@ -238,6 +241,52 @@ episodios sí ayuden haría falta cambiar el aprendizaje (alfa que siga bajando,
 semillas para escoger), no solo correr más. `azar_40ha` es una prueba de estrés a propósito (un evento cada 220 pasos,
 explosiones al 0.2 y fuego al 0.02): se quema ~30 de 40 ha con reglas o con Q; en el juego (uno cada 400 pasos y fuego
 al 0.015) la cobertura es 0.857.
+
+## Aprendizaje v2 (30/11/2026)
+
+Como más episodios con el método v1 no mejoraban, se cambió **cómo** aprende (`TablaQ` con `meta.metodo = "v2"`):
+
+- **Promedia sin olvidar**: α = 1/n^0.7 sin mínimo (con α ≥ 0.05 la tabla nunca dejaba de moverse con el ruido del
+  fuego). Guarda también el segundo momento de cada Q para saber cuánto varía.
+- **Solo se aparta de la regla con confianza**: usa la acción aprendida solo si ella y la de la regla tienen al menos
+  20 visitas y `Q(a) − Q(regla) − z·EE > 0` (z = 1, EE con el n efectivo de α). Si no, la regla.
+- **El futuro es lo que haría, no el máximo**: el objetivo usa el Q de la acción que esa misma política tomaría en s'
+  (la regla salvo que haya confianza), no `max Q(s',·)`, que con tanto ruido sobreestima.
+- **Ve más lejos**: γ 0.99 y horizonte de 400 pasos para pipas, rocas e implemento.
+- **Entrena también como el juego**: 20 % de los episodios son una partida de 80 ha con eventos al azar cada 400 pasos
+  (`JUEGO`, también escenario `juego_80ha` en `evaluar`).
+- El juego vuelve a empezar su copia (`q_m3_juego.json`) cuando cambia la tabla entrenada; la vieja queda como
+  `q_m3_juego_anterior.json`.
+
+Dos variantes de 5000 episodios cada una (6 núcleos cada una, ~2.6 h): **A** con γ 0.97 y los horizontes de antes, **B**
+con todo lo anterior. Se guardó una copia cada ~1000 episodios. Para escoger y probar se usaron semillas que el
+entrenamiento no usa:
+
+1. Validación (8500+, 72 corridas por tabla) de las 10 copias y de z = 0, 0.5 y 2: escogió A a los 1056 episodios, pero
+   esa misma validación ponía a la de 6500 peor que las reglas; 4 semillas por caso fueron muy pocas.
+2. Prueba final de la escogida (9000+, 180 pares): igual a las reglas y peor que la de 6500 (+1.25 ± 1.16 ha).
+3. Comparación grande (20000+, 360 pares) de las finales A y B: todas empatadas en fuego y cobertura; B la mejor.
+4. Confirmación de B, con el criterio fijado antes de correrla (no quemar ni cubrir peor que la de 6500, tardar
+   claramente menos, 0 violaciones), en semillas 30000+ (360 pares): la pasó.
+
+Juntando todas las semillas nuevas (`resultados/aprendizaje_v2_30nov/`):
+
+| Diferencia pareada (IC 95 %) | Área quemada (ha) | Cobertura | Costo ($/ha) | Tiempo (h) |
+|---|---|---|---|---|
+| 6500 (v1) − reglas, 900 pares | +0.06 ± 0.41 | −0.001 ± 0.012 | +43 ± 597 | **+1.36 ± 0.55** |
+| B (v2) − reglas, 720 pares | +0.13 ± 0.38 | −0.005 ± 0.013 | +239 ± 635 | −0.17 ± 0.42 |
+| B (v2) − 6500 (v1), 720 pares | −0.19 ± 0.43 | +0.001 ± 0.011 | −39 ± 535 | **−1.60 ± 0.61** |
+
+En `juego_80ha` (120 corridas): reglas 21.6 ha quemadas, cobertura 0.719, 76.4 h; 6500 23.2 ha, 0.699, 83.0 h;
+B 22.0 ha, 0.714, 75.8 h. Ninguna violación de seguridad con ninguna tabla. B se aparta de la regla en ~10 % de sus
+decisiones (la de 6500 en ~20 %).
+
+Lectura honesta: con muchas más semillas, **ninguna tabla le gana a las reglas en fuego ni en cobertura**; la mejora
+de la de 6500 que se veía con 240 corridas era ruido, y además tardaba ~1.4 h más por campo. La v2 hace lo mismo que
+las reglas sin ese costo, así que reemplazó a la de 6500 en `config/q_m3.json` (B, 5000 episodios). La decisión de
+implemento sigue apagada: prenderla no cambió nada. El fuego varía tanto de una semilla a otra que una diferencia real
+menor a ~0.4 ha no se ve ni con 900 pares; para que aprender gane más que eso harían falta otros estados o recompensas,
+no más episodios.
 
 ## Arreglos al M3 de la revisión (29/11/2026)
 

@@ -1,0 +1,20 @@
+reglas                   cob 0.6533 (+0.0348 ± 0.0332)  quemado  13.53 (-1.88 ± 1.51)  costo   -1705  T_h -0.83  viol 0  distintas 0/0
+v1_6500 (juego)          cob 0.6186 (+0.0000 ± 0.0000)  quemado  15.42 (+0.00 ± 0.00)  costo      +0  T_h +0.00  viol 0  distintas 682/3416
+A_ep1056                 cob 0.6638 (+0.0452 ± 0.0340)  quemado  13.41 (-2.01 ± 1.38)  costo   -2204  T_h -0.23  viol 0  distintas 332/5358
+A_ep2016                 cob 0.6529 (+0.0344 ± 0.0421)  quemado  13.83 (-1.58 ± 1.46)  costo   -1675  T_h -0.46  viol 0  distintas 450/3722
+A_ep3072                 cob 0.6459 (+0.0273 ± 0.0323)  quemado  14.06 (-1.35 ± 1.37)  costo   -1330  T_h -0.50  viol 0  distintas 462/4030
+A_ep4032                 cob 0.6404 (+0.0218 ± 0.0323)  quemado  14.19 (-1.23 ± 1.38)  costo   -1060  T_h -0.46  viol 0  distintas 447/3955
+A_ep5000                 cob 0.6527 (+0.0341 ± 0.0314)  quemado  13.95 (-1.47 ± 1.38)  costo   -1660  T_h -0.36  viol 0  distintas 357/5479
+B_ep1056                 cob 0.6280 (+0.0094 ± 0.0324)  quemado  15.06 (-0.36 ± 1.15)  costo    -470  T_h -1.06  viol 0  distintas 283/7362
+B_ep2016                 cob 0.6400 (+0.0215 ± 0.0335)  quemado  14.16 (-1.26 ± 1.45)  costo   -1046  T_h -0.12  viol 0  distintas 304/6497
+B_ep3072                 cob 0.6444 (+0.0259 ± 0.0355)  quemado  14.05 (-1.37 ± 1.42)  costo   -1262  T_h -0.19  viol 0  distintas 354/4156
+B_ep4032                 cob 0.6375 (+0.0189 ± 0.0316)  quemado  14.14 (-1.28 ± 1.35)  costo    -918  T_h -0.40  viol 0  distintas 454/3672
+B_ep5000                 cob 0.6516 (+0.0331 ± 0.0310)  quemado  13.78 (-1.63 ± 1.38)  costo   -1610  T_h -0.47  viol 0  distintas 383/3882
+A_ep1056_z0.0            cob 0.6419 (+0.0234 ± 0.0346)  quemado  14.50 (-0.92 ± 1.31)  costo   -1143  T_h -0.21  viol 0  distintas 747/3405
+A_ep1056_z0.5            cob 0.6503 (+0.0318 ± 0.0333)  quemado  13.84 (-1.58 ± 1.40)  costo   -1546  T_h -0.20  viol 0  distintas 455/4009
+A_ep1056_z2.0            cob 0.6229 (+0.0043 ± 0.0389)  quemado  14.35 (-1.07 ± 1.44)  costo    -210  T_h -0.50  viol 0  distintas 246/8290
+A_ep2016_z0.0            cob 0.6619 (+0.0433 ± 0.0443)  quemado  13.67 (-1.75 ± 1.53)  costo   -2108  T_h -0.31  viol 0  distintas 616/3011
+A_ep2016_z0.5            cob 0.6564 (+0.0378 ± 0.0428)  quemado  13.74 (-1.68 ± 1.50)  costo   -1843  T_h -0.63  viol 0  distintas 531/3420
+A_ep2016_z2.0            cob 0.6419 (+0.0234 ± 0.0361)  quemado  13.95 (-1.47 ± 1.43)  costo   -1137  T_h -0.48  viol 0  distintas 242/8586
+A_ep1056+implemento      cob 0.6638 (+0.0452 ± 0.0340)  quemado  13.41 (-2.01 ± 1.38)  costo   -2204  T_h -0.23  viol 0  distintas 332/6108
+ELEGIDA {'tabla': 'A_ep1056', 'ruta': 'C:\\Users\\Maxcr\\AppData\\Local\\Temp\\claude\\265f51a1fa18abf3\\3aa31367-5de3-44bb-93fb-188c79a130ff\\scratchpad\\v2\\A\\q_ep1056.json', 'implemento': False}
