@@ -119,21 +119,24 @@ class AgenteCoordinador(AgenteEscenario):
     descripcion = ("M2 más un coordinador que vigila el campo desde arriba: confirma o descarta reportes, marca "
                    "zonas prohibidas y manda la pipa o la grúa con una subasta urgente. Tractores y coordinador "
                    "deciden con Q-learning: esperar a que apaguen el fuego, rodear o soltar la hilera, quitarse "
-                   "del camino de la pipa y la grúa, cuántas pipas mandar y si quitan las rocas que van saliendo. "
-                   "Si explotan todos los de una labor, otro cambia de implemento. En vivo: acepta los eventos de "
-                   "Unity y de otra persona conectada desde su navegador (fuego, avioneta, roca, tractor descompuesto "
-                   "o que explota); si no hay nadie conectado, salen al azar.")
+                   "del camino de la pipa y la grúa y cuántas pipas mandar. El campo trae de 1 a 12 rocas fijas "
+                   "desde el inicio, que nadie quita: las hileras se planean alrededor. Si explotan todos los de una "
+                   "labor, otro cambia de implemento. En vivo: acepta los eventos de Unity y de otra persona "
+                   "conectada desde su navegador (fuego, avioneta, tractor descompuesto o que explota); si no hay "
+                   "nadie conectado, salen al azar.")
     en_vivo = True
     # Usa lo aprendido y sigue aprendiendo en cada partida (poca exploración); lo guarda aparte de la tabla entrenada
     cambios_extra = {"aprendizaje.activo": True, "aprendizaje.modo": "aprender", "aprendizaje.epsilon": 0.03,
                      "aprendizaje.guardar": "config/q_m3_juego.json",
                      # Eventos al azar mientras nadie esté conectado desde su navegador (servidor/remoto.py):
-                     # sobre todo rocas; menos, incendios; menos aún, avionetas y fallas
-                     # (uno cada ~40 s de juego: con uno cada 22 s salían ~70 por partida y ardía el 20 % del campo)
-                     "eventos.azar.activo": True, "eventos.azar.cada_pasos": 400, "eventos.azar.peso_roca": 0.55,
+                     # sobre todo incendios; menos, avionetas y fallas. Antes el 55 % eran rocas y salía uno cada
+                     # 400 pasos (~40 s); ya no salen rocas, así que uno cada 890 pasos para que los demás salgan
+                     # igual de seguido que antes (con uno cada 22 s salían ~70 por partida y ardía el 20 % del campo)
+                     "eventos.azar.activo": True, "eventos.azar.cada_pasos": 890,
                      "eventos.azar.peso_incendio": 0.20, "eventos.azar.peso_avioneta": 0.09,
                      "eventos.azar.peso_falla": 0.10, "eventos.azar.peso_explosion": 0.06,
-                     "eventos.rocas.activo": False,
+                     # Pedido del usuario (30/11): de 1 a 12 rocas fijas desde el inicio, en lugares al azar
+                     "eventos.rocas.activo": True,
                      # En el juego el usuario prende varios incendios a la vez (fuego, avioneta, explosión): con la
                      # propagación de los experimentos (0.02) ardía medio campo (~44 de 80 ha). Con 0.015 el fuego se
                      # ve crecer y el coordinador alcanza a contenerlo (~6 ha, cobertura 92 %). Experimentos y

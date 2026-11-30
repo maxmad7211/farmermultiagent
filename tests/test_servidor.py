@@ -511,7 +511,7 @@ def test_eventos_solo_en_vivo_y_validacion(servidor):
         assert codigo == 400, cuerpo
     codigo, _, _ = pedir(base, "GET", ruta)
     assert codigo == 405
-    codigo, _, doc = pedir(base, "POST", ruta, {"tipo": "roca", "x": 4, "y": 6})
+    codigo, _, doc = pedir(base, "POST", ruta, {"tipo": "incendio", "x": 4, "y": 6})
     assert codigo == 202 and doc["ok"] and doc["t_aplica"] >= 0
     for sid in (m2["id"], m3["id"]):
         pedir(base, "DELETE", f"/api/simulaciones/{sid}")
@@ -559,11 +559,15 @@ def test_m3_en_vivo_aplica_eventos_y_va_al_ritmo(servidor):
     assert set(tipos) == {"incendio", "roca", "avioneta", "falla"}
     # Un evento solo puede quedar sin aplicar si el backend dice por qué (p. ej., ningún tractor se puede descomponer)
     assert all(e["aplicado"] or e["motivo"] for _t, e in aplicados)
-    assert sum(e["aplicado"] for _t, e in aplicados) >= 3
+    # una roca ya no se puede poner (están desde el inicio); los demás sí se aplican
+    assert not tipos["roca"][1]["aplicado"] and "desde el inicio" in tipos["roca"][1]["motivo"]
+    assert sum(e["aplicado"] for _t, e in aplicados if e["tipo"] != "roca") >= 2
     for t_ev, ev in plan.items():
         assert t_ev <= tipos[ev["tipo"]][0] <= t_ev + VENTANA_EN_VIVO + 3   # se aplica casi al momento
     assert sum(len(f["m3"]["fuego_on"]) for f in frames) > 0
-    assert any(f["m3"]["rocas_on"] for f in frames)
+    # las rocas fijas llegan todas en el primer paso, como "inicio"; después solo restos de avioneta
+    assert frames[1]["m3"]["rocas_on"] and {r["tipo"] for r in frames[1]["m3"]["rocas_on"]} == {"inicio"}
+    assert all(r["tipo"] == "avioneta" for f in frames[2:] for r in f["m3"]["rocas_on"])
     assert any(f["m3"]["zona_cambio"] for f in frames)
     assert any(x["fuente"] == "coordinador" for x in registro) and any(x["fuente"] == "mundo" for x in registro)
     codigo, _, resumen = pedir(base, "GET", f"/api/simulaciones/{sid}/resumen")

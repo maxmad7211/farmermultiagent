@@ -302,13 +302,16 @@ class ModeloSiembra(ap.Model):
 
     def _recompensas(self, t):
         """M3 — recompensa de este paso para las decisiones abiertas de cada agente (siembra/aprendizaje.py)."""
-        from .aprendizaje import R_ESTORBO_EMERGENCIA, R_PASO, R_QUEMADA, R_TRACTOR_EMERGENCIA
+        from .aprendizaje import (R_ESTORBO_EMERGENCIA, R_PASO, R_QUEMADA, R_QUEMADA_CERCA, R_TRACTOR_EMERGENCIA,
+                                  RADIO_QUEMADA_CERCA)
         ap = self.aprendiz
         total, vivos = 0, 0
+        prendidas = self.eventos.cambios["fuego_on"] if self.eventos.activo else []   # celdas que empezaron a arder
         for tr in self.orden:
             trabajadas = tr.celdas_trabajadas - tr.q_trabajadas
             tr.q_trabajadas = tr.celdas_trabajadas
-            r = trabajadas + R_PASO + R_ESTORBO_EMERGENCIA * tr.q_estorbo
+            cerca = sum(1 for c in prendidas if max(abs(c[0] - tr.pos[0]), abs(c[1] - tr.pos[1])) <= RADIO_QUEMADA_CERCA)
+            r = trabajadas + R_PASO + R_ESTORBO_EMERGENCIA * tr.q_estorbo + R_QUEMADA_CERCA * cerca
             tr.q_estorbo = 0
             ap.recompensa(tr.nombre, r)
             if not getattr(tr, "destruido", False):
@@ -323,9 +326,6 @@ class ModeloSiembra(ap.Model):
         self._q_quemadas = quemadas
         en_fuego = sum(1 for mi in co.misiones.values() if mi["tipo"] == "apagar")
         ap.recompensa("coord", R_QUEMADA * nuevas + R_TRACTOR_EMERGENCIA * en_fuego, clave="pipas")
-        for mi in co.misiones.values():
-            if mi["tipo"] == "quitar" and mi.get("datos", {}).get("roca"):
-                ap.recompensa("coord", R_TRACTOR_EMERGENCIA, clave=f"rocas:{mi['datos']['roca']}")
 
     # ------------------------------------------------------------------ paso
     def step(self):

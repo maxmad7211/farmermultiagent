@@ -24,17 +24,17 @@ DEFECTO_COORDINADOR = {
 DEFECTO_EVENTOS = {
     "incendio": {"activo": False, "cobertura_disparo": 0.3, "prob_propagacion": 0.02, "duracion_pasos": 60},
     "obstaculo_nuevo": {"activo": False, "cobertura_disparo": 0.4, "ancho": 2, "alto": 2},
-    # Rocas que van saliendo en el terreno durante la corrida (una cada `cada_pasos` en promedio)
-    "rocas": {"activo": False, "cobertura_disparo": 0.05, "cada_pasos": 150, "max_rocas": 12, "tam_max": 2},
+    # Rocas fijas (M3): están desde el inicio de la corrida — entre `min_rocas` y `max_rocas`, de 1x1 a
+    # `tam_max` x `tam_max` celdas, en lugares al azar — y nadie las quita ni las mueve
+    "rocas": {"activo": False, "min_rocas": 1, "max_rocas": 12, "tam_max": 2},
     # Eventos al azar (en el juego, mientras no haya nadie conectado mandándolos): uno cada `cada_pasos` en
-    # promedio, escogido con estos pesos — lo más común son rocas; menos, incendios; menos aún, avionetas y fallas
+    # promedio, escogido con estos pesos — sobre todo incendios; menos, avionetas y fallas (las rocas ya no salen)
     "azar": {"activo": False, "cobertura_disparo": 0.02, "cada_pasos": 220, "max_eventos": 0,
-             "peso_roca": 0.50, "peso_incendio": 0.24, "peso_avioneta": 0.10, "peso_falla": 0.10,
-             "peso_explosion": 0.06},
+             "peso_incendio": 0.24, "peso_avioneta": 0.10, "peso_falla": 0.10, "peso_explosion": 0.06},
 }
 # Q-learning de M3 (siembra/aprendizaje.py). Sin tabla, o con estados que la tabla no vio, M3 usa sus reglas.
 DEFECTO_APRENDIZAJE = {"activo": False, "modo": "usar", "tabla": "config/q_m3.json", "epsilon": 0.0, "guardar": "",
-                       "decisiones": ["hilera", "paso", "pipas", "rocas"]}
+                       "decisiones": ["hilera", "paso", "pipas"]}
 # "implemento" (cambiar de implemento cuando falta una labor) se puede prender en `decisiones`, pero por defecto usa la
 # regla: con la tabla v1 aprendida salió peor (docs/m3_qlearning.md); con la v2 del juego prenderla no cambió nada
 MODOS_APRENDIZAJE = ("usar", "explorar", "aprender")
@@ -217,8 +217,8 @@ REGLAS_COORDINADOR = {
 REGLAS_EVENTOS = {
     "incendio": {"cobertura_disparo": "frac", "prob_propagacion": "frac", "duracion_pasos": "ent1"},
     "obstaculo_nuevo": {"cobertura_disparo": "frac", "ancho": "ent1", "alto": "ent1"},
-    "rocas": {"cobertura_disparo": "frac", "cada_pasos": "ent1", "max_rocas": "ent0", "tam_max": "ent1"},
-    "azar": {"cobertura_disparo": "frac", "cada_pasos": "ent1", "max_eventos": "ent0", "peso_roca": "nneg",
+    "rocas": {"min_rocas": "ent0", "max_rocas": "ent0", "tam_max": "ent1"},
+    "azar": {"cobertura_disparo": "frac", "cada_pasos": "ent1", "max_eventos": "ent0",
              "peso_incendio": "nneg", "peso_avioneta": "nneg", "peso_falla": "nneg", "peso_explosion": "nneg"},
 }
 
@@ -257,6 +257,9 @@ def _errores_m3(cfg):
             for llave, regla in reglas.items():
                 if llave in sub and not _cumple(sub[llave], regla):
                     errores.append(f"eventos.{nombre}.{llave} {TEXTO_REGLA[regla]}, no {sub[llave]!r}")
+        r = parametros_m3(cfg)["eventos"]["rocas"]
+        if _cumple(r["min_rocas"], "ent0") and _cumple(r["max_rocas"], "ent0") and r["min_rocas"] > r["max_rocas"]:
+            errores.append("eventos.rocas.min_rocas no puede ser mayor que eventos.rocas.max_rocas")
     ap = cfg.get("aprendizaje")
     if ap is not None:
         if not isinstance(ap, dict):
@@ -270,9 +273,9 @@ def _errores_m3(cfg):
         if "tabla" in ap and not isinstance(ap["tabla"], str):
             errores.append("aprendizaje.tabla debe ser la ruta de un archivo JSON")
         if "decisiones" in ap and not (isinstance(ap["decisiones"], list) and
-                                        set(ap["decisiones"]) <= {"hilera", "paso", "pipas", "rocas",
-                                                                  "implemento"}):
-            errores.append("aprendizaje.decisiones debe ser una lista con hilera, paso, pipas, rocas y/o implemento")
+                                        set(ap["decisiones"]) <= {"hilera", "paso", "pipas", "implemento"}):
+            errores.append("aprendizaje.decisiones debe ser una lista con hilera, paso, pipas y/o implemento "
+                           "(las rocas ya no se deciden: están desde el inicio y nadie las quita)")
         if "guardar" in ap and not isinstance(ap["guardar"], str):
             errores.append("aprendizaje.guardar debe ser la ruta de un archivo JSON (o vacío)")
     return errores

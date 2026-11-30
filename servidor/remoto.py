@@ -1,5 +1,5 @@
 """Control remoto del M3 en vivo: otra persona, desde su navegador en la misma red, ve el campo y escoge dónde
-cae una avioneta, empieza un incendio, sale una roca o qué tractor se descompone.
+cae una avioneta, empieza un incendio o qué tractor se descompone (las rocas ya están desde el inicio).
 
 - Escucha en todas las interfaces (0.0.0.0) en su propio puerto (8767 por defecto); la API de Unity sigue solo en
   127.0.0.1. Aquí solo se puede ver el campo y mandar eventos a la partida M3 que está en pantalla.
@@ -26,7 +26,7 @@ PUERTO_DEFECTO = 8767
 ESPERA_S = 3.0           # segundos entre eventos de la otra persona
 CONECTADO_S = 4.0        # sin preguntar el estado en este tiempo, ya no cuenta como conectada
 MAX_CUERPO = 2048
-TIPOS = ("roca", "incendio", "avioneta", "falla", "explosion")
+TIPOS = ("incendio", "avioneta", "falla", "explosion")   # las rocas solo están desde el inicio
 CODIGOS_CELDA = "PCLSEOQ"   # patio, cabecera, libre, surcada, sembrada, obstáculo/roca, quemada (siembra.campo)
 PAGINA = Path(__file__).with_name("remoto.html")
 
@@ -218,18 +218,12 @@ class ManejadorRemoto(BaseHTTPRequestHandler):
         tipo = datos["tipo"]
         evento = {"tipo": tipo, "origen": "remoto"}
         vista = getattr(sim, "vista", None) or {}
-        if tipo in ("roca", "incendio", "avioneta"):
+        if tipo in ("incendio", "avioneta"):
             x, y = datos.get("x"), datos.get("y")
             if not (_entero(x) and _entero(y) and 0 <= x < vista.get("ancho", 10000) and
                     0 <= y < vista.get("alto", 10000)):
                 raise ErrorRemoto(400, "x y y deben ser una celda del campo")
             evento.update(x=x, y=y)
-            if tipo == "roca":
-                for k in ("ancho", "alto"):
-                    v = datos.get(k, 1)
-                    if not (_entero(v) and 1 <= v <= 3):
-                        raise ErrorRemoto(400, f"{k} debe ser 1, 2 o 3")
-                    evento[k] = v
         else:
             tractor = datos.get("tractor", "")
             if not (isinstance(tractor, str) and re.fullmatch(r"(T\d{1,2})?", tractor)):

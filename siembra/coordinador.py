@@ -836,10 +836,8 @@ class Coordinador:
         return max(minimo, cuantas[acciones[a]])
 
     def _decidir_rocas(self, t, nuevas):
-        """Por cada roca nueva confirmada: rodearla (se pierden sus celdas) o mandar la grúa a quitarla. Los restos de
-        una avioneta siempre se quitan (es chatarra y combustible en medio del campo); las rocas, según lo aprendido
-        (sin Q-learning, se rodean como en el M3 original)."""
-        ap = self.m.aprendiz
+        """Restos de avioneta confirmados: siempre se manda la grúa a quitarlos (es chatarra y combustible en medio
+        del campo). Las rocas no se quitan ni se mueven: están desde el inicio y los tractores las rodean."""
         ev = self.m.eventos
         nuevas = set(nuevas)
         for roca in ev.rocas:
@@ -851,33 +849,6 @@ class Coordinador:
                 self.pendientes.append(("quitar", min(celdas), {"roca": roca["id"], "celdas": [list(c) for c in celdas]}))
                 self.anotar(t, "decision", "roca", f"Manda la grúa a quitar los restos de la avioneta en "
                             f"{list(min(celdas))}", "chatarra en medio del campo: se quita siempre")
-        if ap is None:
-            return
-        from .aprendizaje import ACCIONES, R_ROCA_CELDA, estado_rocas
-        dep = self.m.campo.deposito
-        for roca in ev.rocas:
-            celdas = [c for c in roca["celdas"] if c in nuevas]
-            if not celdas or roca["id"] in self.rocas_decididas:
-                continue
-            self.rocas_decididas.add(roca["id"])
-            pendientes = sum(1 for c in _bola(celdas, 2, self.m.campo)
-                             if self.m.campo.es_trabajo(c) and self.vista_estado[c] in (-1, 2, 3))
-            libres = len(self._libres_para_mision(t))
-            gruas = self.stock["grua"] - sum(1 for p in self.pendientes if HERRAMIENTA.get(p[0]) == "grua")
-            estado = estado_rocas(len(celdas), pendientes, min(manhattan(dep, c) for c in celdas), libres, gruas)
-            acciones = ACCIONES["rocas"]
-            permitidas = [0] + ([1] if gruas > 0 and libres > 0 and len(self.m.orden) > 1 else [])
-            clave = f"rocas:{roca['id']}"
-            a = ap.decidir(t, "coord", "rocas", estado, permitidas, 0, clave=clave,
-                           texto=f"Roca nueva de {len(celdas)} celda(s) en {list(min(celdas))}")
-            if acciones[a] == "quitar":
-                self.pendientes.append(("quitar", min(celdas), {"roca": roca["id"],
-                                                                "celdas": [list(c) for c in celdas]}))
-                self.anotar(t, "decision", "roca", f"Manda la grúa a quitar la roca de {list(min(celdas))}",
-                            "lo aprendió con Q-learning")
-            else:
-                ap.recompensa("coord", R_ROCA_CELDA * len(celdas), clave=clave)
-                ap.terminar("coord", clave)
 
     # ------------------------------------------------------------------ subastas urgentes
     def _ocupados_en_mision(self):

@@ -2,11 +2,15 @@
 
 Geometría (ver docs/contrato_datos.md): x de 0 a ancho-1, y de 0 a alto-1 con alto = ancho + 3.
 Fila 0 = patio del depósito, fila 1 = cabecera sur, filas 2..ancho+1 = trabajo, última fila = cabecera norte.
+
+M3 con `eventos.rocas.activo`: el campo trae rocas fijas desde el inicio (obstáculos más, que nadie quita).
 """
+
+import random
 
 import numpy as np
 
-from .config import lado_campo
+from .config import lado_campo, parametros_m3
 
 # Estados dinámicos de cada celda (lista de listas para acceso rápido en Python)
 PATIO, CABECERA, LIBRE, SURCADA, SEMBRADA, OBSTACULO = 0, 1, 2, 3, 4, 5
@@ -45,6 +49,9 @@ class Campo:
         self.deposito = (n // 2 if dx is None else int(dx), 0)
 
         self.obstaculos = self._colocar_obstaculos(c, rng)
+        # M3 — rocas fijas desde el inicio: los tractores las conocen y planean sus hileras alrededor
+        self.rocas_inicio = self._colocar_rocas(cfg)
+        self.obstaculos += self.rocas_inicio
         for (x, y, w, h, _tipo) in self.obstaculos:
             for i in range(x, x + w):
                 for j in range(y, y + h):
@@ -114,6 +121,35 @@ class Campo:
                 if not celdas & ocupadas:
                     ocupadas |= celdas
                     res.append((x, y, w, h, tipo))
+                    break
+        return res
+
+    def _colocar_rocas(self, cfg):
+        """M3 — entre `min_rocas` y `max_rocas` rocas de 1x1 a `tam_max` x `tam_max`, en lugares al azar (con su
+        propio generador: no cambia ningún otro número aleatorio de la corrida). Sin rocas, no hace nada."""
+        if cfg.get("mecanismo") != "M3":
+            return []
+        r = parametros_m3(cfg)["eventos"]["rocas"]
+        if not r.get("activo"):
+            return []
+        rng = random.Random(int(cfg.get("semilla", 0)) * 7919 + 509)
+        n = rng.randint(int(r["min_rocas"]), int(r["max_rocas"]))
+        lado = max(1, int(r["tam_max"]))
+        # Mismo margen que los obstáculos: 2 celdas a cabeceras y bordes, y una celda libre entre uno y otro
+        ocupadas = {(i, j) for (x, y, w, h, _t) in self.obstaculos
+                    for i in range(x - 1, x + w + 1) for j in range(y - 1, y + h + 1)}
+        res = []
+        for _ in range(n):
+            w, h = rng.randint(1, lado), rng.randint(1, lado)
+            if self.ancho - w - 1 < 1 or self.y1 - h - 1 < self.y0 + 2:
+                continue  # campo demasiado chico para esta roca
+            for _ in range(200):
+                x = rng.randint(1, self.ancho - w - 1)
+                y = rng.randint(self.y0 + 2, self.y1 - h - 1)
+                celdas = {(i, j) for i in range(x - 1, x + w + 1) for j in range(y - 1, y + h + 1)}
+                if not celdas & ocupadas:
+                    ocupadas |= celdas
+                    res.append((x, y, w, h, "roca"))
                     break
         return res
 

@@ -33,7 +33,7 @@
   .pie { display: flex; justify-content: space-between; gap: 8px; color: var(--suave); font-size: 13px; margin-top: 6px;
     flex-wrap: wrap; }
   h2 { font-size: 14px; text-transform: uppercase; letter-spacing: .8px; color: var(--suave); margin: 2px 0 8px; }
-  .tipos { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+  .tipos { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
   @media (max-width: 380px) { .tipos { grid-template-columns: repeat(3, 1fr); } }
   button { font: inherit; color: var(--texto); background: var(--panel2); border: 1px solid var(--borde);
     border-radius: 10px; padding: 8px 6px; cursor: pointer; }
@@ -97,18 +97,13 @@
     <div class="caja">
       <h2>Qué mandar</h2>
       <div class="tipos" id="tipos">
-        <button class="tipo sel" data-tipo="roca"><i>🪨</i>Roca</button>
-        <button class="tipo" data-tipo="incendio"><i>🔥</i>Incendio</button>
+        <button class="tipo sel" data-tipo="incendio"><i>🔥</i>Incendio</button>
         <button class="tipo" data-tipo="avioneta"><i>✈️</i>Avioneta</button>
         <button class="tipo" data-tipo="falla"><i>🔧</i>Falla</button>
         <button class="tipo" data-tipo="explosion"><i>💥</i>Explota</button>
       </div>
-      <div class="fila" id="tamanos">
-        <button data-t="1x1" class="sel">1×1</button><button data-t="2x1">2×1</button><button data-t="2x2">2×2</button>
-        <button data-t="3x2">3×2</button>
-      </div>
       <div class="fila" id="tractores" hidden></div>
-      <div class="objetivo" id="objetivo">Toca en el mapa dónde quieres la roca.</div>
+      <div class="objetivo" id="objetivo">Toca en el mapa dónde quieres el incendio.</div>
       <button id="mandar" disabled>Mandar<span id="barra"></span></button>
     </div>
     <div class="caja" style="margin-top:14px">
@@ -119,7 +114,7 @@
       <h2>Mapa</h2>
       <div class="leyenda">
         <span style="--c:#a98457">Sin surcar</span><span style="--c:#6e4a2b">Surcada</span>
-        <span style="--c:#4c8b3f">Sembrada</span><span style="--c:#8f9399">Roca / obstáculo</span>
+        <span style="--c:#4c8b3f">Sembrada</span><span style="--c:#8f9399">Roca (fija desde el inicio)</span>
         <span style="--c:#ff7a1a">Fuego</span><span style="--c:#1e1b19">Quemada</span>
         <span style="--c:#d9dde3">Restos de avioneta</span><span style="--c:#dc2828">Zona prohibida</span>
         <span style="--c:#f2c230">Surcador</span><span style="--c:#7fd36b">Sembradora</span>
@@ -147,7 +142,7 @@
   const lienzo = $("lienzo"), ctx = lienzo.getContext("2d");
   const capa = document.createElement("canvas"), cctx = capa.getContext("2d");
   let codigo = new URLSearchParams(location.search).get("c") || leer("codigo") || "";
-  let vista = null, tipo = "roca", tam = [1, 1], celda = null, tractor = "", espera = 0, esperaTotal = 3;
+  let vista = null, tipo = "incendio", celda = null, tractor = "", espera = 0, esperaTotal = 3;
   let enviando = false, fallas = 0, ultimaCeldas = "";
 
   function leer(k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } }
@@ -285,7 +280,7 @@
     }
     // lo que escogió
     if (celda && necesitaCelda()) {
-      const w = tipo === "roca" ? tam[0] : tipo === "avioneta" ? 2 : 1, h = tipo === "roca" ? tam[1] : tipo === "avioneta" ? 2 : 1;
+      const w = tipo === "avioneta" ? 2 : 1, h = w;
       const p = 0.5 + 0.5 * Math.sin(ahora / 160);
       ctx.lineWidth = 2.5; ctx.strokeStyle = `rgba(255,255,255,${0.55 + 0.45 * p})`;
       ctx.strokeRect(px(celda.x), py(celda.y + h - 1), lado * w, lado * h);
@@ -293,7 +288,7 @@
   }
 
   // ------------------------------------------------------------ escoger
-  const necesitaCelda = () => tipo === "roca" || tipo === "incendio" || tipo === "avioneta";
+  const necesitaCelda = () => tipo === "incendio" || tipo === "avioneta";
 
   function celdaDe(ev) {
     if (!vista) return null;
@@ -330,14 +325,8 @@
     const b = ev.target.closest("button"); if (!b) return;
     tipo = b.dataset.tipo;
     for (const x of $("tipos").children) x.classList.toggle("sel", x === b);
-    $("tamanos").hidden = tipo !== "roca";
     $("tractores").hidden = necesitaCelda();
     objetivo();
-  });
-  $("tamanos").addEventListener("click", (ev) => {
-    const b = ev.target.closest("button"); if (!b) return;
-    tam = b.dataset.t.split("x").map(Number);
-    for (const x of $("tamanos").children) x.classList.toggle("sel", x === b);
   });
   $("tractores").addEventListener("click", (ev) => {
     const b = ev.target.closest("button"); if (!b || b.disabled) return;
@@ -347,7 +336,7 @@
   function objetivo() {
     const o = $("objetivo");
     if (necesitaCelda()) {
-      const que = { roca: "la roca", incendio: "el incendio", avioneta: "que se estrelle la avioneta" }[tipo];
+      const que = { incendio: "el incendio", avioneta: "que se estrelle la avioneta" }[tipo];
       o.innerHTML = celda ? `${NOMBRE[tipo]} en la celda <b>(${celda.x}, ${celda.y})</b>` : `Toca en el mapa dónde quieres ${que}.`;
     } else {
       const que = tipo === "falla" ? "se descompone" : "explota";
@@ -369,7 +358,6 @@
     const cuerpo = { tipo };
     if (necesitaCelda()) {
       Object.assign(cuerpo, { x: celda.x, y: celda.y });
-      if (tipo === "roca") Object.assign(cuerpo, { ancho: tam[0], alto: tam[1] });
     } else cuerpo.tractor = tractor;
     enviando = true; boton();
     try {

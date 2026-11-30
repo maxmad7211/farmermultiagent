@@ -43,7 +43,7 @@ def correr_con_guion(cfg, guion, en_vivo=True, tabla_q=None):
 
 
 # ------------------------------------------------------------------ configuración
-@pytest.mark.parametrize("cambios", [{"eventos.azar.cada_pasos": 0}, {"eventos.azar.peso_roca": -1},
+@pytest.mark.parametrize("cambios", [{"eventos.azar.cada_pasos": 0}, {"eventos.azar.peso_incendio": -1},
                                      {"coordinador.cambio_implemento": "si"}, {"coordinador.periodo_implemento": 0},
                                      {"aprendizaje.decisiones": ["implemento", "otra"]}])
 def test_validacion_azar_e_implemento(cambios):
@@ -52,15 +52,16 @@ def test_validacion_azar_e_implemento(cambios):
 
 
 # ------------------------------------------------------------------ eventos al azar
-def test_azar_saca_sobre_todo_rocas():
+def test_azar_ya_no_saca_rocas_y_sobre_todo_incendios():
     m = correr_con_guion(cfg_m3(**{"campo.hectareas": 20, "flota.n_tractores": 4, "eventos.azar.activo": True,
                                    "eventos.azar.cada_pasos": 40, "eventos.incendio.prob_propagacion": 0.0}), {},
                          en_vivo=False)
     azar = [e for e in m.eventos.inyectados if e.get("origen") == "azar"]
     assert m.resumen["eventos_azar"] == len(azar) > 10
-    rocas = sum(1 for e in azar if e["tipo"] == "roca")
-    otros = {t: sum(1 for e in azar if e["tipo"] == t) for t in ("incendio", "avioneta", "falla", "explosion")}
-    assert rocas > max(otros.values())
+    cuenta = {t: sum(1 for e in azar if e["tipo"] == t) for t in ("roca", "incendio", "avioneta", "falla", "explosion")}
+    assert cuenta["roca"] == 0
+    assert cuenta["incendio"] > max(cuenta["avioneta"], cuenta["falla"], cuenta["explosion"])
+    assert not [r for r in m.eventos.rocas if r["origen"] != "avioneta"]
     assert all(e["aplicado"] for e in azar)
     assert m.resumen["colisiones"] == 0 and m.resumen["entradas_fuego"] == 0
 
@@ -148,7 +149,7 @@ def test_cambio_de_implemento_sin_tabla_es_igual_que_la_regla():
         return hashlib.sha256(json.dumps(res, sort_keys=True, default=str).encode()).hexdigest()
 
     reglas = correr_con_guion(cfg, guion)
-    todas = ["hilera", "paso", "pipas", "rocas", "implemento"]
+    todas = ["hilera", "paso", "pipas", "implemento"]
     con_q = correr_con_guion(aplicar(cfg, {"aprendizaje.activo": True, "aprendizaje.decisiones": todas}), guion,
                              tabla_q=TablaQ())
     assert con_q.aprendiz is not None
@@ -156,12 +157,14 @@ def test_cambio_de_implemento_sin_tabla_es_igual_que_la_regla():
     assert huella(reglas) == huella(con_q)
 
 
-def test_tabla_vieja_sin_implemento_se_carga(tmp_path):
+def test_tabla_vieja_sin_implemento_y_con_rocas_se_carga(tmp_path):
     ruta = tmp_path / "vieja.json"
-    ruta.write_text(json.dumps({"acciones": {"rocas": ["rodear", "quitar"]}, "q": {"rocas": {"r|x": [1.0, 2.0]}},
-                                "n": {"rocas": {"r|x": [1, 1]}}}), encoding="utf-8")
+    ruta.write_text(json.dumps({"acciones": {"rocas": ["rodear", "quitar"], "pipas": ["nada", "una_mas", "todas"]},
+                                "q": {"rocas": {"r|x": [1.0, 2.0]}, "pipas": {"f|x": [0.0, 1.0, 2.0]}},
+                                "n": {"rocas": {"r|x": [1, 1]}, "pipas": {"f|x": [1, 1, 1]}}}), encoding="utf-8")
     t = TablaQ.cargar(ruta)
-    assert t.q["implemento"] == {} and t.valores("rocas", "r|x") == [1.0, 2.0]
+    # la decisión de rocas ya no existe: se ignora; lo demás se carga igual
+    assert t.q["implemento"] == {} and "rocas" not in t.q and t.valores("pipas", "f|x") == [0.0, 1.0, 2.0]
 
 
 # ------------------------------------------------------------------ control remoto
@@ -237,9 +240,11 @@ def test_remoto_manda_eventos_y_pausa_el_azar(remoto_vivo):
         assert est["partida"] and len(est["celdas"]) == est["ancho"] * est["alto"]
         assert [t["id"] for t in est["tractores"]] == ["T1", "T2", "T3"]
         assert _pedir(base + "/api/evento?c=2468", {"tipo": "nuke"}, "POST")[0] == 400
-        assert _pedir(base + "/api/evento?c=2468", {"tipo": "roca", "x": 9999, "y": 5}, "POST")[0] == 400
+        assert _pedir(base + "/api/evento?c=2468", {"tipo": "incendio", "x": 9999, "y": 5}, "POST")[0] == 400
         assert _pedir(base + "/api/evento?c=2468", {"tipo": "falla", "tractor": "camión"}, "POST")[0] == 400
-        codigo, r = _pedir(base + "/api/evento?c=2468", {"tipo": "roca", "x": 5, "y": 20, "ancho": 2, "alto": 1}, "POST")
+        # las rocas ya no se pueden mandar: están desde el inicio
+        assert _pedir(base + "/api/evento?c=2468", {"tipo": "roca", "x": 5, "y": 20}, "POST")[0] == 400
+        codigo, r = _pedir(base + "/api/evento?c=2468", {"tipo": "incendio", "x": 5, "y": 20}, "POST")
         assert codigo == 202 and r["evento"]["origen"] == "remoto"
         assert _pedir(base + "/api/evento?c=2468", {"tipo": "incendio", "x": 8, "y": 25}, "POST")[0] == 429
         for _ in range(100):
@@ -248,7 +253,7 @@ def test_remoto_manda_eventos_y_pausa_el_azar(remoto_vivo):
                 break
             time.sleep(0.05)
         iny = [e for m in vistos for e in m["inyectados"] if e["origen"] == "remoto"]
-        assert iny and iny[0]["tipo"] == "roca"
+        assert iny and iny[0]["tipo"] == "incendio"
         assert vistos[-1]["remoto"] == 1 and vistos[-1]["azar"] == 0   # con alguien conectado no sale nada al azar
         _, info = _pedir(api + "/api/remoto")
         assert info["activo"] and info["conectados"] >= 1

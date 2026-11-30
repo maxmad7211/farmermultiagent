@@ -2,18 +2,18 @@
 
 Decisiones que se aprenden (una tabla Q por decisión; todos los tractores comparten la suya):
 
-- ``hilera`` (tractor): algo le estorba la siguiente celda de su hilera (el fuego o su zona prohibida, una roca
-  que van a quitar) -> ``esperar`` a que se despeje, ``rodear`` (sigue con el resto de la hilera y regresa
+- ``hilera`` (tractor): algo le estorba la siguiente celda de su hilera (el fuego o su zona prohibida, los restos
+  de una avioneta que van a quitar) -> ``esperar`` a que se despeje, ``rodear`` (sigue con el resto de la hilera y regresa
   después) o ``soltar`` la hilera para que la tome otro.
 - ``paso`` (tractor): un vehículo de emergencia (la pipa, la grúa o un remolque) viene por donde está
   -> ``seguir`` con lo suyo o ``ceder`` (quitarse del camino).
 - ``pipas`` (coordinador): cuando la regla manda pipa (al confirmar el incendio o si crece más de lo esperado)
   -> ``una_mas`` o ``todas`` (una por cada tractor libre). ``nada`` queda en la tabla pero ya no se ofrece.
-- ``rocas`` (coordinador): confirmó una roca nueva -> ``rodear`` (se pierde esa celda) o ``quitar`` (manda a un
-  tractor con la grúa a quitarla).
 - ``implemento`` (coordinador): ya no queda ningún tractor de una labor (explotaron) y el que queda de la otra
   todavía tiene trabajo suyo -> ``esperar`` a que lo termine o ``cambiar`` ya de implemento en la estación. Si
   no le queda trabajo suyo, cambia siempre (no hay nada que decidir).
+
+Las rocas ya no se deciden: están desde el inicio, nadie las quita y los tractores planean sus hileras alrededor.
 
 Es Q-learning de semi-Markov: cada decisión acumula la recompensa descontada de los pasos que siguen hasta la
 siguiente decisión del mismo agente (o hasta que termina su efecto) y se actualiza con
@@ -21,6 +21,10 @@ siguiente decisión del mismo agente (o hasta que termina su efecto) y se actual
 saben qué tanto varía cada valor y solo se apartan de la regla cuando lo aprendido es mejor con confianza; V(s') es
 el valor de lo que de verdad harían. Las de antes ("v1") siguen funcionando igual: alfa mínimo 0.05, la acción de
 mayor Q y V(s') = max Q(s',·).
+
+Al entrenar, además, cada decisión recibe el **premio final** de su partida: cuántas celdas más sembró que las reglas
+en la misma corrida (misma semilla) menos lo que tardó de más (`premio_final`). Las decisiones de los tractores pagan
+también las celdas que se queman cerca de ellos (`R_QUEMADA_CERCA`).
 
 Las reglas de seguridad de la propuesta no se aprenden: cada decisión solo escoge entre acciones seguras
 (máscara) y la capa reactiva del modelo sigue frenando cualquier entrada peligrosa. Un estado que la tabla
@@ -46,20 +50,19 @@ ACCIONES = {
     "hilera": ("esperar", "rodear", "soltar"),
     "paso": ("seguir", "ceder"),
     "pipas": ("nada", "una_mas", "todas"),
-    "rocas": ("rodear", "quitar"),
     "implemento": ("esperar", "cambiar"),
 }
-QUIEN = {"hilera": "tractores", "paso": "tractores", "pipas": "coordinador", "rocas": "coordinador",
-         "implemento": "coordinador"}
+# (Hasta el 30/11 había una decisión "rocas": rodear o quitar una roca nueva. Las rocas ya no se quitan; las tablas
+# viejas se cargan igual y esa parte se ignora.)
+QUIEN = {"hilera": "tractores", "paso": "tractores", "pipas": "coordinador", "implemento": "coordinador"}
 DESCRIPCION = {
     "hilera": "algo le estorba la siguiente celda de su hilera",
     "paso": "un vehículo de emergencia viene por donde está",
     "pipas": "cuántas pipas manda a un incendio",
-    "rocas": "qué hace con una roca nueva",
     "implemento": "ya no queda nadie de una labor: si un tractor de la otra cambia de implemento ya",
 }
 # Pasos máximos que una decisión sigue acumulando recompensa si el agente no vuelve a decidir (tablas "v1")
-HORIZONTE = {"hilera": 60, "paso": 25, "pipas": 60, "rocas": 400, "implemento": 200}
+HORIZONTE = {"hilera": 60, "paso": 25, "pipas": 60, "implemento": 200}
 
 # Cómo aprende la tabla (meta["metodo"]):
 # - "v1" (las tablas de antes, que no dicen su método): alfa con mínimo de 0.05 (en la práctica solo "recuerda" las
@@ -68,16 +71,17 @@ HORIZONTE = {"hilera": 60, "paso": 25, "pipas": 60, "rocas": 400, "implemento": 
 # - "v2": promedia sin olvidar (alfa = 1/n^omega, sin mínimo) y lleva la varianza de cada valor; solo se aparta de la
 #   regla cuando la acción aprendida es mejor con confianza (la diferencia menos `z` errores estándar sigue a favor, y
 #   las dos se probaron al menos `n_min` veces); el futuro es el valor de lo que de verdad haría en el siguiente estado.
-#   Ve más lejos: gamma por paso y horizontes de la tabla (las del coordinador acumulan hasta que se apaga el fuego o
-#   quitan la roca).
+#   Ve más lejos: gamma por paso y horizontes de la tabla (las del coordinador acumulan hasta que se apaga el fuego).
 V2 = {"gamma": 0.99, "z": 1.0, "n_min": 20, "omega": 0.7,
-      "horizontes": {"hilera": 60, "paso": 25, "pipas": 400, "rocas": 400, "implemento": 400}}
+      "horizontes": {"hilera": 60, "paso": 25, "pipas": 400, "implemento": 400}}
 
-# Partida como las del juego (servidor/agentes.py, AgenteCoordinador): 80 ha, eventos al azar (sobre todo rocas) y el
-# fuego del juego. Se entrena y se evalúa también con esto; una prueba revisa que siga igual que en el servidor.
-JUEGO = {"campo.hectareas": 80, "eventos.azar.activo": True, "eventos.azar.cada_pasos": 400,
-         "eventos.azar.peso_roca": 0.55, "eventos.azar.peso_incendio": 0.20, "eventos.azar.peso_avioneta": 0.09,
-         "eventos.azar.peso_falla": 0.10, "eventos.azar.peso_explosion": 0.06, "eventos.rocas.activo": False,
+# Partida como las del juego (servidor/agentes.py, AgenteCoordinador): 80 ha, de 1 a 12 rocas fijas desde el inicio,
+# eventos al azar y el fuego del juego. Se entrena y se evalúa también con esto; una prueba revisa que siga igual que
+# en el servidor. Las rocas ya no salen al azar: para que los demás eventos salgan igual de seguido que antes (cuando
+# el 55 % de los eventos eran rocas), sale uno cada 890 pasos en vez de cada 400.
+JUEGO = {"campo.hectareas": 80, "eventos.azar.activo": True, "eventos.azar.cada_pasos": 890,
+         "eventos.azar.peso_incendio": 0.20, "eventos.azar.peso_avioneta": 0.09,
+         "eventos.azar.peso_falla": 0.10, "eventos.azar.peso_explosion": 0.06, "eventos.rocas.activo": True,
          "eventos.incendio.prob_propagacion": 0.015}
 
 # Recompensas (en "celdas de trabajo"): una celda trabajada vale +1; un paso sin trabajar cuesta un poco;
@@ -86,7 +90,12 @@ R_PASO = -0.1               # cada paso de un tractor (trabajar una celda le sum
 R_ESTORBO_EMERGENCIA = -1.0  # cada paso que un vehículo de emergencia no avanza porque el tractor le tapa
 R_QUEMADA = -1.0            # cada celda nueva que alcanza el fuego (para el coordinador)
 R_TRACTOR_EMERGENCIA = -0.3  # cada paso de un tractor dedicado a una emergencia (deja de sembrar)
-R_ROCA_CELDA = -2.5         # cada celda de una roca que se deja: se pierde esta temporada y estorba las siguientes
+R_QUEMADA_CERCA = -1.0      # cada celda nueva que alcanza el fuego a RADIO_QUEMADA_CERCA celdas o menos del tractor
+RADIO_QUEMADA_CERCA = 5     # (50 m): las decisiones de los tractores también pagan el fuego que tienen cerca
+# Premio al final de la partida (al entrenar): celdas sembradas de más que las reglas en la misma corrida, menos el
+# tiempo de más (cada paso de más cuesta R_PASO por tractor, como en el resto de la recompensa). Lo recibe cada
+# decisión de la partida. En el juego no hay contra qué comparar, así que ahí vale 0 (deja la tabla como está).
+PREMIO_FINAL = 1.0
 
 
 def _cubeta(v, cortes):
@@ -112,12 +121,6 @@ def estado_pipas(tam, crecimiento, en_mision, libres, lejania):
     return "f|t{}|c{}|m{}|l{}|d{}".format(
         _cubeta(tam, (5, 20, 60, 150)), _cubeta(crecimiento, (1.0, 1.5)), min(int(en_mision), 3),
         min(int(libres), 3), _cubeta(lejania, (30, 60)))
-
-
-def estado_rocas(tam, pendientes, lejania, libres, gruas):
-    return "r|t{}|p{}|d{}|l{}|g{}".format(
-        _cubeta(tam, (1, 4)), _cubeta(pendientes, (0, 2, 8)), _cubeta(lejania, (30, 60)),
-        min(int(libres), 2), int(gruas > 0))
 
 
 def estado_implemento(falta, n_otro, disponible, restante):
@@ -455,24 +458,44 @@ def _episodio_aleatorio(rng):
         cambios["eventos.incendio.activo"] = True
         cambios["eventos.incendio.cobertura_disparo"] = round(rng.uniform(0.05, 0.7), 3)
     if rng.random() < 0.6:
-        cambios["eventos.rocas.activo"] = True
-        cambios["eventos.rocas.cada_pasos"] = rng.choice((60, 120, 240))
+        cambios["eventos.rocas.activo"] = True   # de 1 a 12 rocas fijas desde el inicio
     if rng.random() < 0.3:
         cambios["eventos.obstaculo_nuevo.activo"] = True
     if rng.random() < 0.4:
         cambios["falla.activa"] = True
         cambios["falla.cobertura_disparo"] = round(rng.uniform(0.2, 0.8), 3)
     if rng.random() < 0.35:
-        # Eventos al azar como en el juego (rocas, incendios, avionetas, fallas y explosiones)
+        # Eventos al azar como en el juego (incendios, avionetas, fallas y explosiones; ya sin rocas, así que el
+        # doble de pasos entre uno y otro para que salgan igual de seguido que antes)
         cambios["eventos.azar.activo"] = True
-        cambios["eventos.azar.cada_pasos"] = rng.choice((120, 220, 350))
+        cambios["eventos.azar.cada_pasos"] = rng.choice((240, 440, 700))
         if rng.random() < 0.3:
             cambios["eventos.azar.peso_explosion"] = 0.35   # más tractores perdidos: practica el cambio de implemento
     return cambios
 
 
+def premio_final(con_q, con_reglas, n_tractores):
+    """Premio al final de la partida: celdas sembradas de más que las reglas en la misma corrida, menos el tiempo de
+    más (cada paso de más cuesta R_PASO por tractor). `con_q` y `con_reglas` son los resúmenes de las dos corridas."""
+    return PREMIO_FINAL * ((con_q["n_sembradas"] - con_reglas["n_sembradas"])
+                           + R_PASO * n_tractores * (con_q["T_pasos"] - con_reglas["T_pasos"]))
+
+
+def con_premio_final(transiciones, premio):
+    """Le suma el premio final a cada decisión de la partida, sin contarlo dos veces: la que se cierra sin futuro lo
+    recibe entero y la que sigue con otra decisión, solo (1 - descuento) — el resto le llega por el valor de la
+    siguiente, que también lo trae. Así cada Q aprende E[premio | estado, acción] además de sus pasos."""
+    out = []
+    for tr in transiciones:
+        tr = list(tr)
+        tr[3] += premio if tr[7] else premio * (1.0 - tr[4])
+        out.append(tuple(tr))
+    return out
+
+
 def _correr_episodio(args):
-    """Corre un episodio con la tabla `q_dict` (épsilon-greedy) y devuelve sus transiciones."""
+    """Corre un episodio con la tabla `q_dict` (épsilon-greedy) y devuelve sus transiciones, ya con el premio final
+    (la misma corrida con las reglas, sin aprender, da contra qué comparar)."""
     cambios, q_dict, epsilon = args
     from .config import aplicar, cargar_config
     from .modelo import simular
@@ -484,9 +507,15 @@ def _correr_episodio(args):
     res = simular(cfg, tabla_q=tabla, devolver_aprendiz=True)
     r = res["resumen"]
     ap = res["_aprendiz"]
-    ret = sum(t[3] for t in ap.transiciones)
-    return {"transiciones": ap.transiciones, "cambios": cambios,
-            "metricas": {"area_quemada_ha": r.get("area_quemada_ha", 0.0), "cobertura": r["cobertura"],
+    transiciones, premio = ap.transiciones, 0.0
+    if PREMIO_FINAL:
+        reglas = simular(aplicar(cargar_config(), {**cambios, "aprendizaje.activo": False}))["resumen"]
+        premio = premio_final(r, reglas, cfg["flota"]["n_tractores"])
+        transiciones = con_premio_final(transiciones, premio)
+    ret = sum(t[3] for t in transiciones)
+    return {"transiciones": transiciones, "cambios": cambios,
+            "metricas": {"premio_final": premio,
+                         "area_quemada_ha": r.get("area_quemada_ha", 0.0), "cobertura": r["cobertura"],
                          "T_h": r["T_h"], "estancado": bool(r["estancado"]), "retorno": ret,
                          "decisiones": len(ap.decisiones), "seg": time.perf_counter() - inicio,
                          "colisiones": r["colisiones"], "entradas_prohibidas": r.get("entradas_prohibidas", 0),
@@ -557,7 +586,8 @@ def entrenar(episodios=3000, nucleos=None, semilla=0, salida=TABLA_DEFECTO, eps0
                            "entrenada": time.strftime("%Y-%m-%d %H:%M"), "gamma": tabla.gamma(),
                            "recompensas": {"paso": R_PASO, "estorbo_emergencia": R_ESTORBO_EMERGENCIA,
                                            "quemada": R_QUEMADA, "tractor_emergencia": R_TRACTOR_EMERGENCIA,
-                                           "roca_celda": R_ROCA_CELDA}})
+                                           "quemada_cerca": R_QUEMADA_CERCA, "radio_quemada_cerca": RADIO_QUEMADA_CERCA,
+                                           "premio_final": PREMIO_FINAL}})
         if tabla.metodo != "v1":
             tabla.meta["horizontes"] = {d: tabla.horizonte(d) for d in ACCIONES}
             for k_ in ("z", "n_min", "omega"):
@@ -594,6 +624,7 @@ def entrenar(episodios=3000, nucleos=None, semilla=0, salida=TABLA_DEFECTO, eps0
             if verbose:
                 ult = filas[-k:]
                 print(f"[q] {hechos}/{episodios} eps={eps:.3f} | retorno medio {sum(f['retorno'] for f in ult) / k:8.1f}"
+                      f" | premio final {sum(f['premio_final'] for f in ult) / k:+7.1f}"
                       f" | quemado {sum(f['area_quemada_ha'] for f in ult) / k:6.2f} ha"
                       f" | estados {sum(len(t) for t in tabla.q.values())}"
                       f" | {time.perf_counter() - inicio:5.0f} s", flush=True)

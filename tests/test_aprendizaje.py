@@ -1,4 +1,4 @@
-"""Pruebas del Q-learning de M3 (siembra/aprendizaje.py) y de los eventos nuevos (rocas, eventos inyectados).
+"""Pruebas del Q-learning de M3 (siembra/aprendizaje.py) y de los eventos nuevos (rocas fijas, eventos inyectados).
 
 Revisan que el aprendizaje no rompa nada: sin tabla, M3 hace exactamente lo mismo que con sus reglas; con acciones al
 azar se siguen cumpliendo las reglas de seguridad de la propuesta; la tabla se guarda y se lee; la recompensa de
@@ -11,12 +11,15 @@ import json
 
 import pytest
 
-from siembra.aprendizaje import (ACCIONES, Aprendiz, TablaQ, aplicar_transicion, entrenar, estado_rocas)
+import siembra.aprendizaje as aprendizaje
+from siembra.aprendizaje import (ACCIONES, Aprendiz, TablaQ, aplicar_transicion, con_premio_final, entrenar,
+                                 premio_final)
+from siembra.campo import OBSTACULO
 from siembra.config import ErrorConfig, aplicar, cargar_config, parametros_m3
 from siembra.modelo import ModeloSiembra, simular
 
 TODO = {"falla.activa": True, "eventos.incendio.activo": True, "eventos.obstaculo_nuevo.activo": True,
-        "eventos.rocas.activo": True, "eventos.rocas.cada_pasos": 80, "coordinador.tasa_reporte_falso": 0.003,
+        "eventos.rocas.activo": True, "coordinador.tasa_reporte_falso": 0.003,
         "comunicacion.perdida_mensajes": 0.1}
 
 
@@ -41,8 +44,9 @@ def test_pipas_automaticas_segun_el_campo():
 
 
 @pytest.mark.parametrize("cambios", [{"aprendizaje.modo": "jugar"}, {"aprendizaje.epsilon": 2},
-                                     {"aprendizaje.activo": "si"}, {"eventos.rocas.cada_pasos": 0},
-                                     {"coordinador.n_pipas": 0}])
+                                     {"aprendizaje.activo": "si"}, {"eventos.rocas.tam_max": 0},
+                                     {"eventos.rocas.min_rocas": 5, "eventos.rocas.max_rocas": 2},
+                                     {"aprendizaje.decisiones": ["rocas"]}, {"coordinador.n_pipas": 0}])
 def test_validacion_aprendizaje_y_rocas(cambios):
     with pytest.raises(ErrorConfig):
         cargar_config(cambios=cambios)
@@ -219,23 +223,94 @@ def test_aprender_en_linea_actualiza_la_tabla():
     assert t.valores("pipas", "f|x")[1] == pytest.approx(-10.0)
 
 
-# ------------------------------------------------------------------ rocas y misión de quitar
-def test_rocas_salen_y_la_grua_las_quita_si_lo_aprendio():
-    # Tabla que "aprendió" a quitar siempre las rocas
-    t = TablaQ()
-    for tam, p, d, l, g in itertools.product((1, 3, 6), (0, 2, 5, 9), (10, 40, 80), (0, 1, 2), (0, 1)):
-        s = estado_rocas(tam, p, d, l, g)
-        t.q["rocas"][s] = [0.0, 10.0]
-        t.n["rocas"][s] = [100, 100]   # v2: con pocas pruebas no se aparta de la regla
-    cfg = cfg_m3(eventos__rocas__activo=True, eventos__rocas__cada_pasos=60, aprendizaje__activo=True,
-                 flota__n_tractores=3, semilla=2)
-    res = simular(cfg, tabla_q=t)
-    r = res["resumen"]
-    assert r["rocas_total"] > 0
-    assert r["rocas_quitadas"] > 0 and r["celdas_rocas_quitadas"] > 0
-    assert not r["estancado"] and r["colisiones"] == 0
-    reg = res["registro"]
-    assert (reg["evento"] == "quitar").any()
+# ------------------------------------------------------------------ rocas fijas desde el inicio
+class _Graba(ModeloSiembra):
+    """Guarda lo que se le manda a Unity de rocas en cada paso."""
+
+    def setup(self):
+        super().setup()
+        self.rocas_on = {}
+
+    def step(self):
+        super().step()
+        if self.eventos.activo and self.eventos.cambios["rocas_on"]:
+            self.rocas_on[self.t] = list(self.eventos.cambios["rocas_on"])
+
+
+def test_rocas_fijas_desde_el_inicio_de_1_a_12_y_nadie_las_quita():
+    cuantas = []
+    for semilla in range(30):
+        cfg = cfg_m3(eventos__rocas__activo=True, campo__hectareas=20, semilla=semilla)
+        m = ModeloSiembra({"cfg": cfg, "detalle": False, "seed": semilla})
+        m.setup()
+        cuantas.append(len(m.campo.rocas_inicio))
+        for (x, y, w, h, tipo) in m.campo.rocas_inicio:
+            assert tipo == "roca" and 1 <= w <= 2 and 1 <= h <= 2
+            # al menos 2 celdas de las cabeceras y de los bordes: nunca cierran el paso
+            assert x >= 1 and x + w <= m.campo.ancho - 1 and y >= m.campo.y0 + 2 and y + h <= m.campo.y1
+    assert min(cuantas) >= 1 and max(cuantas) <= 12 and len(set(cuantas)) >= 5   # al azar, de 1 a 12
+
+    cfg = cfg_m3(eventos__rocas__activo=True, eventos__incendio__activo=True, campo__hectareas=20,
+                 flota__n_tractores=3, semilla=5)
+    m = _Graba({"cfg": cfg, "detalle": False, "seed": 5})
+    m.run(steps=40000, display=False)
+    rocas = m.campo.rocas_inicio
+    celdas = {(i, j) for (x, y, w, h, _t) in rocas for i in range(x, x + w) for j in range(y, y + h)}
+    assert rocas and m.resumen["rocas_total"] == len(rocas)
+    # Unity las recibe todas en el primer paso, como "inicio", y nunca más sale ni se quita una roca
+    assert list(m.rocas_on) == [1]
+    assert {r["tipo"] for r in m.rocas_on[1]} == {"inicio"}
+    assert {tuple(c) for r in m.rocas_on[1] for c in r["celdas"]} == celdas
+    assert all(m.campo.estado(c) == OBSTACULO for c in celdas)          # siguen ahí al final
+    assert all(m.campo.t_surcado[c] < 0 and m.campo.t_sembrado[c] < 0 for c in celdas)   # nadie pasó por ahí
+    assert m.resumen["rocas_quitadas"] == 0 and not m.eventos.quitadas
+    # no son celdas perdidas: el campo sembrable ya no las cuenta
+    assert m.campo.n_trabajo == sum(len(col) for col in m.campo.columnas)
+    assert not celdas & m.eventos.perdidas()
+    assert not m.resumen["estancado"] and m.resumen["colisiones"] == 0 and m.resumen["cobertura"] > 0.5
+
+
+def test_sin_rocas_o_fuera_de_m3_no_hay_rocas():
+    for cambios in ({"eventos.rocas.activo": False}, {"eventos.rocas.activo": True, "mecanismo": "M2"}):
+        m = ModeloSiembra({"cfg": cfg_m3(**{k.replace(".", "__"): v for k, v in cambios.items()}), "detalle": False,
+                           "seed": 0})
+        m.setup()
+        assert m.campo.rocas_inicio == [] and m.campo.obstaculos == []
+
+
+# ------------------------------------------------------------------ recompensas nuevas
+def test_premio_final_contra_las_reglas_y_sin_contarlo_dos_veces():
+    con_q = {"n_sembradas": 1050, "T_pasos": 2000}
+    reglas = {"n_sembradas": 1000, "T_pasos": 1800}
+    # 50 celdas más, pero 200 pasos de más con 3 tractores a 0.1 cada uno = 60
+    assert premio_final(con_q, reglas, 3) == pytest.approx(50 - 60)
+    assert premio_final(reglas, reglas, 3) == 0
+    # Cadena de dos decisiones: la primera sigue con la segunda (descuento 0.8), la segunda termina sin futuro.
+    trs = [("hilera", "s1", 0, 5.0, 0.8, "s2", [0, 1, 2], False, 0),
+           ("hilera", "s2", 1, 2.0, 0.9, None, None, True, None)]
+    con = con_premio_final(trs, 100.0)
+    assert con[0][3] == pytest.approx(5.0 + 100.0 * 0.2) and con[1][3] == pytest.approx(2.0 + 100.0)
+    # el retorno de la primera (R1 + d1 * R2) sube exactamente el premio, no más
+    assert (con[0][3] + 0.8 * con[1][3]) - (5.0 + 0.8 * 2.0) == pytest.approx(100.0)
+    assert [t[:3] + t[4:] for t in con] == [t[:3] + t[4:] for t in trs]
+
+
+def test_los_tractores_pagan_el_fuego_que_tienen_cerca(monkeypatch):
+    cfg = cfg_m3(eventos__incendio__activo=True, eventos__incendio__cobertura_disparo=0.1, campo__hectareas=20,
+                 flota__n_tractores=4, aprendizaje__activo=True, aprendizaje__modo="explorar",
+                 aprendizaje__epsilon=0.0, semilla=1)
+
+    def transiciones(castigo):
+        monkeypatch.setattr(aprendizaje, "R_QUEMADA_CERCA", castigo)
+        return simular(cfg, tabla_q=TablaQ(), devolver_aprendiz=True)["_aprendiz"].transiciones
+
+    sin, con = transiciones(0.0), transiciones(-1.0)
+    assert len(sin) == len(con)   # la recompensa no cambia lo que hacen en la corrida, solo lo que aprenden
+    tractores = [(a, b) for a, b in zip(sin, con) if a[0] in ("hilera", "paso")]
+    coord = [(a, b) for a, b in zip(sin, con) if a[0] not in ("hilera", "paso")]
+    assert tractores and all(b[3] <= a[3] + 1e-9 for a, b in tractores)
+    assert any(b[3] < a[3] - 0.5 for a, b in tractores)            # alguno tenía fuego a 5 celdas o menos
+    assert all(b[3] == pytest.approx(a[3]) for a, b in coord)       # al coordinador no le cambia nada
 
 
 # ------------------------------------------------------------------ eventos inyectados (Unity)
@@ -258,7 +333,9 @@ def test_eventos_inyectados_se_aplican():
     m.run(steps=20000, display=False)
     aplicados = {e["tipo"]: e for e in m.eventos.inyectados}
     assert set(aplicados) == {"incendio", "roca", "avioneta", "falla", "explosion"}
-    assert all(e["aplicado"] for e in aplicados.values())
+    # las rocas ya no se pueden poner a media partida: el backend dice por qué
+    assert not aplicados["roca"]["aplicado"] and "desde el inicio" in aplicados["roca"]["motivo"]
+    assert all(e["aplicado"] for t, e in aplicados.items() if t != "roca")
     assert aplicados["falla"]["tractor"] == "T3"
     destruido = m.tractor(aplicados["explosion"]["tractor"])
     assert destruido.nombre == "T1" and destruido.destruido and m.coordinador.bajas == {"T1"}
@@ -268,7 +345,7 @@ def test_eventos_inyectados_se_aplican():
     # los restos de la avioneta siempre se quitan con la grúa
     avioneta = next(r for r in m.eventos.rocas if r["origen"] == "avioneta")
     assert set(avioneta["celdas"]) <= m.eventos.quitadas
-    assert m.resumen["eventos_inyectados"] == 5
+    assert m.resumen["eventos_inyectados"] == 4   # los aplicados (la roca no)
     assert m.resumen["colisiones"] == 0 and not m.resumen["estancado"]
 
 

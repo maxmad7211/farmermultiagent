@@ -1,9 +1,12 @@
-"""Eventos del mundo que usa M3 (docs/m3.md) — incendio que se propaga, obstáculo nuevo y rocas que salen.
+"""Eventos del mundo que usa M3 (docs/m3.md) — incendio que se propaga, obstáculo nuevo y restos de avioneta.
+
+Las rocas son fijas: están desde el inicio (`Campo`, con `eventos.rocas.activo`) y nadie las quita ni las mueve;
+aquí solo se le avisan a Unity en el primer paso. Ya no salen a media corrida, ni al azar ni a mano.
 
 También recibe eventos desde fuera (``inyectar``), por ejemplo los que dispara el usuario en Unity o la otra
-persona conectada desde su navegador: un incendio, una roca, una avioneta que se estrella o un tractor que se
-descompone o explota. Con ``azar`` activo (el juego, mientras nadie esté conectado) los saca solos: sobre todo
-rocas; menos, incendios; menos aún, avionetas y fallas.
+persona conectada desde su navegador: un incendio, una avioneta que se estrella o un tractor que se descompone o
+explota. Con ``azar`` activo (el juego, mientras nadie esté conectado) los saca solos: sobre todo incendios;
+menos, avionetas y fallas.
 
 Esta clase es la "verdad" del ambiente. Los agentes no la consultan directo — los tractores la
 perciben en su radio (con errores) y el coordinador la ve desde arriba por sectores.
@@ -23,7 +26,8 @@ import numpy as np
 from .campo import LIBRE, OBSTACULO, QUEMADA
 
 VECINOS4 = ((0, 1), (0, -1), (1, 0), (-1, 0))
-TIPOS_AZAR = ("roca", "incendio", "avioneta", "falla", "explosion")
+TIPOS_AZAR = ("incendio", "avioneta", "falla", "explosion")
+NO_ROCAS = "las rocas solo están desde el inicio: ya no se pueden poner ni quitar"
 # Quién provocó un evento (para el registro): Unity, la otra persona conectada o el azar
 QUIEN = {"azar": "salió al azar", "remoto": "lo mandó la otra persona"}
 
@@ -53,8 +57,8 @@ class Eventos:
         self.t_fuego_extinto = -1
         self.origen = None
         self.rect_obstaculo = None
-        self.rocas = []                # [{"id", "celdas", "t", "origen"}] — rocas y escombros que salieron
-        self.quitadas = set()          # celdas de rocas que la grúa ya quitó
+        self.rocas = []                # [{"id", "celdas", "t", "origen"}] — rocas del inicio y restos de avioneta
+        self.quitadas = set()          # celdas de restos de avioneta que la grúa ya quitó
         self.n_rocas = 0
         self.cola = []                 # eventos inyectados desde fuera, se aplican al inicio del paso
         self.inyectados = []           # historia de lo inyectado (para el registro y Unity)
@@ -64,6 +68,12 @@ class Eventos:
         self.pedidos = []              # avionetas pedidas a Unity (corre la cinemática y al chocar la manda)
         self.pedidos_llegados = 0      # de esas, las que ya se estrellaron
         self.n_azar = 0                # eventos que salieron al azar
+        # Rocas fijas del campo: van en la lista (para el registro y la vista) pero no son celdas perdidas
+        for (x, y, w, h, _tipo) in getattr(campo, "rocas_inicio", []):
+            self.n_rocas += 1
+            self.rocas.append({"id": self.n_rocas, "celdas": [(i, j) for i in range(x, x + w) for j in range(y, y + h)],
+                               "t": 0, "origen": "inicio"})
+        self._rocas_avisadas = False   # se le mandan a Unity en el primer paso
         if not self.activo:
             return
         elegir = random.Random(semilla * 7919 + 101)
@@ -74,7 +84,6 @@ class Eventos:
             self.origen = self._elegir_origen(elegir)
         if self.obs["activo"]:
             self.rect_obstaculo = self._elegir_rectangulo(elegir)
-        self.rng_rocas = random.Random(semilla * 7919 + 503)
         self.rng_azar = random.Random(semilla * 7919 + 601)
 
     # ------------------------------------------------------------------ lugar de cada evento
@@ -110,6 +119,10 @@ class Eventos:
         if not self.activo:
             return
         self.cambios = {"fuego_on": [], "fuego_off": [], "rocas_on": [], "rocas_off": []}
+        if not self._rocas_avisadas:
+            self._rocas_avisadas = True
+            self.cambios["rocas_on"] += [{"id": r["id"], "celdas": [list(c) for c in r["celdas"]], "tipo": "inicio"}
+                                         for r in self.rocas if r["origen"] == "inicio"]
         m = self.m
         frac = m.campo.n_sembradas / m.campo.n_trabajo
         ocupadas = {tr.pos for tr in m.orden}
@@ -122,10 +135,6 @@ class Eventos:
                 (not az["max_eventos"] or self.n_azar < az["max_eventos"]) and \
                 self.rng_azar.random() < 1.0 / max(1, az["cada_pasos"]):
             self._evento_al_azar(t, ocupadas)
-        if self.roc["activo"] and frac >= self.roc["cobertura_disparo"] and \
-                sum(1 for r in self.rocas if r["origen"] == "terreno") < self.roc["max_rocas"] and \
-                self.rng_rocas.random() < 1.0 / max(1, self.roc["cada_pasos"]):
-            self._roca_al_azar(t, ocupadas)
         if self.origen is not None and self.t_incendio < 0 and frac >= self.inc["cobertura_disparo"]:
             if self.origen not in ocupadas and self._encender(self.origen, t):
                 self.t_incendio = t
@@ -207,16 +216,8 @@ class Eventos:
                 return x, y
         return None
 
-    def _roca_al_azar(self, t, ocupadas):
-        rng = self.rng_rocas
-        lado = int(self.roc["tam_max"])
-        w, h = rng.randint(1, lado), rng.randint(1, lado)
-        lugar = self._lugar_roca(rng, w, h, ocupadas)
-        if lugar is not None:
-            self.poner_roca(lugar[0], lugar[1], w, h, t, "terreno")
-
-    def poner_roca(self, x, y, w, h, t, origen="terreno"):
-        """Sale una roca (o los escombros de la avioneta) en el rectángulo; devuelve su id o None."""
+    def poner_roca(self, x, y, w, h, t, origen="avioneta"):
+        """Quedan los restos de la avioneta en el rectángulo (las rocas ya no salen a media corrida); su id o None."""
         m = self.m
         nuevas = m.campo.poner_obstaculo(x, y, w, h, t)
         if not nuevas:
@@ -229,13 +230,13 @@ class Eventos:
         roca = {"id": self.n_rocas, "celdas": nuevas, "t": int(t), "origen": origen}
         self.rocas.append(roca)
         self.cambios["rocas_on"].append({"id": roca["id"], "celdas": [list(c) for c in nuevas], "tipo": origen})
-        texto = {"terreno": "Sale una roca", "avioneta": "Quedan los restos de la avioneta",
-                 "unity": "Aparece una roca"}.get(origen, "Aparece un obstáculo")
+        texto = {"avioneta": "Quedan los restos de la avioneta"}.get(origen, "Aparece un obstáculo")
         m.anotar_verdad(t, "roca", f"{texto} de {w}x{h} en {[x, y]}")
         return roca["id"]
 
     def quitar_celdas(self, celdas, t):
-        """La grúa levanta la roca: esas celdas vuelven a ser de trabajo (sin surcar). Devuelve las quitadas."""
+        """La grúa levanta los restos de la avioneta: esas celdas vuelven a ser de trabajo (sin surcar). Las rocas
+        del inicio no se quitan (no están en `celdas_obstaculo`). Devuelve las quitadas."""
         m = self.m
         campo = m.campo
         quitadas = []
@@ -253,7 +254,7 @@ class Eventos:
             ids = sorted({r["id"] for r in self.rocas if set(r["celdas"]) & set(quitadas)})
             self.cambios["rocas_off"].append({"ids": ids, "celdas": [list(c) for c in quitadas]})
             m.ultimo_progreso = max(m.ultimo_progreso, t)
-            m.anotar_verdad(t, "roca", f"La grúa quita la roca de {[list(c) for c in quitadas[:4]]}")
+            m.anotar_verdad(t, "roca", f"La grúa quita los restos de {[list(c) for c in quitadas[:4]]}")
         return quitadas
 
     # ------------------------------------------------------------------ eventos al azar
@@ -265,15 +266,11 @@ class Eventos:
             return
         tipo = rng.choices(TIPOS_AZAR, weights=pesos)[0]
         if self.fuego and tipo in ("incendio", "avioneta", "explosion"):
-            tipo = "roca"   # ya hay un incendio: no se le echa otro encima
+            return   # ya hay un incendio: no se le echa otro encima (antes salía una roca; ahora nada)
         ev = self._evento_azar(tipo, ocupadas)
         if ev is None:
             return
         hecho = self._aplicar_inyectado(ev, t, ocupadas, registrar=False)
-        if hecho is not None and not hecho["aplicado"] and tipo in ("falla", "explosion"):
-            # Ahorita no se puede descomponer ninguno (ya hay uno descompuesto, o es el último): sale una roca
-            ev = self._evento_azar("roca", ocupadas)
-            hecho = self._aplicar_inyectado(ev, t, ocupadas, registrar=False) if ev else None
         if hecho is None:
             self.n_azar += 1 if self.pedidos and self.pedidos[-1]["t"] == t else 0   # avioneta pedida a Unity
             return
@@ -284,14 +281,7 @@ class Eventos:
     def _evento_azar(self, tipo, ocupadas):
         rng = self.rng_azar
         ev = {"tipo": tipo, "origen": "azar"}
-        if tipo == "roca":
-            lado = max(1, int(self.roc.get("tam_max", 2)))
-            w, h = rng.randint(1, lado), rng.randint(1, lado)
-            lugar = self._lugar_roca(rng, w, h, ocupadas)
-            if lugar is None:
-                return None
-            ev.update(x=lugar[0], y=lugar[1], ancho=w, alto=h)
-        elif tipo in ("incendio", "avioneta"):
+        if tipo in ("incendio", "avioneta"):
             k = 2 if tipo == "avioneta" else 1
             lugar = self._lugar_roca(rng, k, k, ocupadas, radio=5) or self._lugar_roca(rng, k, k, ocupadas)
             if lugar is None:
@@ -333,16 +323,7 @@ class Eventos:
             else:
                 hecho["motivo"] = "ahí no hay nada que se pueda quemar (ya está quemado, es roca o hay tractores)"
         elif tipo == "roca":
-            x, y = self._celda_valida(ev.get("x", 0), ev.get("y", 0))
-            w, h = max(1, int(ev.get("ancho", 1))), max(1, int(ev.get("alto", 1)))
-            libre = all((i, j) not in ocupadas for i in range(x, x + w) for j in range(y, y + h))
-            lugar = (x, y) if libre else self._lugar_roca(random.Random(t), w, h, ocupadas)
-            if lugar is not None:
-                rid = self.poner_roca(lugar[0], lugar[1], w, h, t,
-                                      "terreno" if ev.get("origen") == "azar" else "unity")
-                hecho.update(aplicado=rid is not None, x=lugar[0], y=lugar[1], id=rid)
-            if not hecho["aplicado"]:
-                hecho["motivo"] = "no hay lugar libre para la roca ahí"
+            hecho["motivo"] = NO_ROCAS
         elif tipo == "avioneta":
             x, y = self._celda_valida(ev.get("x", 0), ev.get("y", 0))
             x = min(x, m.campo.ancho - 2)
@@ -391,7 +372,7 @@ class Eventos:
         return c in self.fuego
 
     def perdidas(self):
-        """Celdas de trabajo que ya no se pueden sembrar (quemadas u ocupadas por el obstáculo nuevo)."""
+        """Celdas de trabajo que ya no se pueden sembrar (quemadas, o bajo el obstáculo nuevo o restos de avioneta)."""
         return (self.quemadas | self.celdas_obstaculo) if self.activo else set()
 
     def exportar(self):
